@@ -1,0 +1,73 @@
+/* Teacher Timetable Styles */
+
+.timetable-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 20px;
+}
+
+.timetable-day {
+  background: #fff;
+  border-radius: 12px;
+  border: 1px solid #e5e7eb;
+  padding: 20px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+
+.timetable-day h3 {
+  margin: 0 0 16px;
+  padding-bottom: 12px;
+  border-bottom: 2px solid #2160f5;
+  color: #111827;
+  font-size: 1rem;
+}
+
+.timetable-empty {
+  text-align: center;
+  padding: 24px;
+  color: #94a3b8;
+}
+
+.timetable-empty svg {
+  margin-bottom: 8px;
+}
+
+.timetable-session {
+  background: #f9fafb;
+  border-radius: 8px;
+  padding: 14px;
+  margin-bottom: 12px;
+  border-left: 4px solid #2160f5;
+  transition: transform 0.2s;
+}
+
+.timetable-session:hover {
+  transform: translateX(4px);
+}
+
+.session-time {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: #6b7280;
+  margin-bottom: 8px;
+}
+
+.session-details strong {
+  display: block;
+  color: #111827;
+  margin-bottom: 4px;
+}
+
+.session-details span {
+  display: block;
+  font-size: 0.8rem;
+  color: #6b7280;
+}
+
+.session-room {
+  font-size: 0.75rem !important;
+  color: #2160f5 !important;
+  font-weight: 500;
+}

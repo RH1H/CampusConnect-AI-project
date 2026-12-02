@@ -1,0 +1,298 @@
+
+/* =========================================
+   TEACHER PROFILE STYLES
+   CampusConnect AI
+   ========================================= */
+
+/* PROFILE HEADER */
+
+.profile-header-card {
+  background: #fff;
+  border-radius: 16px;
+  border: 1px solid #e5e7eb;
+  padding: 24px;
+  margin-bottom: 24px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+
+.profile-avatar-large {
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #2160f5 0%, #4f46e5 100%);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 2rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.profile-header-info {
+  flex: 1;
+  min-width: 180px;
+}
+
+.profile-header-info h2 {
+  margin: 0 0 4px;
+  font-size: 1.5rem;
+  color: #111827;
+  overflow-wrap: anywhere;
+}
+
+.profile-role {
+  margin: 0 0 4px;
+  color: #6b7280;
+  font-size: 1rem;
+}
+
+.profile-id {
+  margin: 0;
+  color: #9ca3af;
+  font-size: 0.875rem;
+}
+
+.profile-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* PROFILE SECTIONS */
+
+.profile-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.profile-section {
+  background: #fff;
+  border-radius: 12px;
+  border: 1px solid #e5e7eb;
+  padding: 24px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+
+.profile-section h3 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 0 20px;
+  font-size: 1.1rem;
+  color: #111827;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.profile-section h3 svg {
+  color: #2160f5;
+  flex-shrink: 0;
+}
+
+.profile-section form {
+  margin: 0;
+}
+
+/* FORM GRID */
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 20px;
+}
+
+.form-grid > div {
+  min-width: 0;
+}
+
+.form-grid label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: #374151;
+  margin-bottom: 6px;
+}
+
+.form-grid label svg {
+  color: #2160f5;
+  flex-shrink: 0;
+}
+
+.form-grid input,
+.form-grid select,
+.form-grid textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  font-size: 0.95rem;
+  font-family: inherit;
+  color: #111827;
+  background: #fff;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.form-grid input:disabled,
+.form-grid select:disabled,
+.form-grid textarea:disabled {
+  background: #f9fafb;
+  color: #6b7280;
+  cursor: not-allowed;
+}
+
+.form-grid input:focus,
+.form-grid select:focus,
+.form-grid textarea:focus {
+  outline: none;
+  border-color: #2160f5;
+  box-shadow: 0 0 0 3px rgba(33, 96, 245, 0.2);
+}
+
+.form-grid textarea {
+  min-height: 100px;
+  resize: vertical;
+}
+
+.form-grid small {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  color: #6b7280;
+}
+
+/* FORM ACTIONS */
+
+.form-actions {
+  display: flex;
+  gap: 12px;
+  justify-content: flex-end;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid #e5e7eb;
+  flex-wrap: wrap;
+}
+
+.profile-form-actions {
+  margin-top: 24px;
+}
+
+/* ACCESSIBILITY */
+
+.profile-section input:focus-visible,
+.profile-section select:focus-visible,
+.profile-section textarea:focus-visible,
+.profile-header-card button:focus-visible {
+  outline: 2px solid #2160f5;
+  outline-offset: 2px;
+}
+
+.profile-section button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* RESPONSIVE TABLET */
+
+@media (max-width: 900px) {
+  .profile-header-card {
+    padding: 20px;
+  }
+
+  .profile-section {
+    padding: 20px;
+  }
+
+  .form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* RESPONSIVE MOBILE */
+
+@media (max-width: 600px) {
+  .profile-header-card {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 18px;
+  }
+
+  .profile-avatar-large {
+    width: 68px;
+    height: 68px;
+    font-size: 1.7rem;
+  }
+
+  .profile-header-info {
+    width: 100%;
+  }
+
+  .profile-header-info h2 {
+    font-size: 1.25rem;
+  }
+
+  .profile-header-actions {
+    width: 100%;
+  }
+
+  .profile-header-actions button {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .profile-section {
+    padding: 16px;
+  }
+
+  .profile-section h3 {
+    font-size: 1rem;
+  }
+
+  .form-grid {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
+  .form-actions {
+    flex-direction: column;
+  }
+
+  .form-actions button {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+/* SMALL MOBILE */
+
+@media (max-width: 380px) {
+  .profile-header-card {
+    padding: 14px;
+  }
+
+  .profile-section {
+    padding: 14px;
+  }
+
+  .profile-avatar-large {
+    width: 58px;
+    height: 58px;
+    font-size: 1.5rem;
+  }
+
+  .form-grid input,
+  .form-grid select,
+  .form-grid textarea {
+    font-size: 0.9rem;
+  }
+}

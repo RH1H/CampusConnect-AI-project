@@ -1,0 +1,50 @@
+/* Parent Attendance Styles (CampusConnect AI · #2160F5 / #F5F7FB) */
+
+.parent-attendance-page {
+  width: 100%;
+}
+
+.parent-attendance-progress-track {
+  width: 100%;
+  height: 8px;
+  background-color: #e2e8f0;
+  border-radius: 9999px;
+  overflow: hidden;
+}
+
+.parent-attendance-progress-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background-color: #2160f5;
+  transition: width 0.35s ease;
+}
+
+.parent-attendance-progress-fill.warning {
+  background-color: #f59e0b;
+}
+
+.parent-attendance-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.parent-attendance-table-wrap::-webkit-scrollbar {
+  height: 6px;
+}
+
+.parent-attendance-table-wrap::-webkit-scrollbar-thumb {
+  background-color: #cbd5e1;
+  border-radius: 9999px;
+}
+
+@media print {
+  .parent-attendance-no-print {
+    display: none !important;
+  }
+
+  .parent-attendance-page {
+    background: #ffffff;
+    color: #0f172a;
+  }
+}

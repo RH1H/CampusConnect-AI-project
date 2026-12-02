@@ -1,0 +1,443 @@
+/* Teacher AI Analytics Styles */
+
+.stat-card {
+  background: #fff;
+  border-radius: 12px;
+  border: 1px solid #e5e7eb;
+  padding: 20px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  display: flex;
+  gap: 16px;
+  align-items: center;
+}
+
+.stat-card.risk-high {
+  border-left: 4px solid #ef4444;
+}
+
+.stat-card.risk-medium {
+  border-left: 4px solid #f59e0b;
+}
+
+.stat-card.risk-low {
+  border-left: 4px solid #16a34a;
+}
+
+.stat-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+}
+
+.stat-card.risk-high .stat-icon { background: #ef4444; }
+.stat-card.risk-medium .stat-icon { background: #f59e0b; }
+.stat-card.risk-low .stat-icon { background: #16a34a; }
+.stat-card:not(.risk-high):not(.risk-medium):not(.risk-low) .stat-icon { background: #2160f5; }
+
+.stat-card div span {
+  display: block;
+  font-size: 0.85rem;
+  color: #6b7280;
+  margin-bottom: 4px;
+}
+
+.stat-card div h2 {
+  margin: 0 0 4px;
+  font-size: 1.5rem;
+  font-weight: 600;
+  color: #111827;
+}
+
+.stat-card div p {
+  margin: 0;
+  font-size: 0.8rem;
+  color: #6b7280;
+}
+
+.filter-tabs {
+  display: flex;
+  gap: 8px;
+  border-radius: 8px;
+  background: #f3f4f6;
+  padding: 4px;
+}
+
+.filter-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border: none;
+  background: transparent;
+  color: #6b7280;
+  font-size: 0.875rem;
+  font-weight: 500;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: color 0.2s, background 0.2s;
+}
+
+.filter-tab:hover {
+  color: #374151;
+}
+
+.filter-tab.active {
+  color: #fff;
+  background: #2160f5;
+}
+
+.tab-count {
+  background: rgba(255,255,255,0.2);
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: 0.75rem;
+}
+
+.ai-students-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 20px;
+}
+
+.ai-student-card {
+  background: #fff;
+  border-radius: 12px;
+  border: 1px solid #e5e7eb;
+  padding: 20px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  transition: box-shadow 0.2s, transform 0.2s;
+}
+
+.ai-student-card:hover {
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+  transform: translateY(-2px);
+}
+
+.ai-student-card.risk-high {
+  border-left: 4px solid #ef4444;
+}
+
+.ai-student-card.risk-medium {
+  border-left: 4px solid #f59e0b;
+}
+
+.ai-student-card.risk-low {
+  border-left: 4px solid #16a34a;
+}
+
+.student-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 16px;
+  gap: 16px;
+}
+
+.student-info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.student-avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: #2160f5;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+  font-size: 1rem;
+}
+
+.student-info div strong {
+  display: block;
+  color: #111827;
+  font-size: 0.95rem;
+}
+
+.student-id {
+  font-size: 0.75rem;
+  color: #6b7280;
+}
+
+.risk-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 20px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: capitalize;
+}
+
+.risk-badge.risk-high {
+  background: #fef2f2;
+  color: #dc2626;
+}
+
+.risk-badge.risk-medium {
+  background: #fffbeb;
+  color: #d97706;
+}
+
+.risk-badge.risk-low {
+  background: #f0fdf4;
+  color: #16a34a;
+}
+
+.student-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 16px;
+  background: #f9fafb;
+  border-radius: 8px;
+}
+
+.metric {
+  text-align: center;
+}
+
+.metric-label {
+  display: block;
+  font-size: 0.75rem;
+  color: #6b7280;
+  margin-bottom: 4px;
+}
+
+.metric-value {
+  display: block;
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: #111827;
+}
+
+.risk-reasons {
+  margin-bottom: 16px;
+  padding: 12px;
+  background: #fef2f2;
+  border-radius: 8px;
+  border: 1px solid #fecaca;
+}
+
+.risk-reasons h4 {
+  margin: 0 0 8px;
+  font-size: 0.85rem;
+  color: #991b1b;
+}
+
+.risk-reasons ul {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 0.85rem;
+  color: #b91c1c;
+}
+
+.risk-reasons li {
+  margin-bottom: 4px;
+}
+
+.student-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.action-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border-radius: 6px;
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s;
+  border: 1px solid transparent;
+}
+
+.action-button.primary {
+  background: #2160f5;
+  color: #fff;
+}
+
+.action-button.primary:hover {
+  background: #1d4ed8;
+}
+
+.action-button.secondary {
+  background: #fff;
+  color: #374151;
+  border-color: #d1d5db;
+}
+
+.action-button.secondary:hover {
+  background: #f9fafb;
+}
+
+/* Modal styles for detail view */
+.modal-card.wide {
+  max-width: 1000px;
+}
+
+.detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(350px, 1fr));
+  gap: 20px;
+}
+
+.detail-card {
+  background: #f9fafb;
+  border-radius: 12px;
+  padding: 20px;
+  border: 1px solid #e5e7eb;
+}
+
+.detail-card h4 {
+  margin: 0 0 16px;
+  font-size: 1rem;
+  color: #111827;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.detail-card.risk-summary {
+  background: linear-gradient(135deg, #fef2f2 0%, #fffbeb 100%);
+  border: 1px solid #fecaca;
+}
+
+.risk-level-display {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 16px;
+  background: #fff;
+  border-radius: 8px;
+  margin-bottom: 16px;
+}
+
+.risk-level-display.risk-high {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+}
+
+.risk-level-display.risk-medium {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+}
+
+.risk-level-display.risk-low {
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+}
+
+.risk-level-label {
+  font-weight: 600;
+  font-size: 1.1rem;
+}
+
+.risk-score {
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.metric-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+
+.risk-factors-list {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.risk-factors-list li {
+  margin-bottom: 8px;
+  color: #b91c1c;
+  font-size: 0.9rem;
+}
+
+.risk-category {
+  font-weight: 600;
+  color: #991b1b;
+}
+
+.recommendations {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.recommendation-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px;
+  background: #fff;
+  border-radius: 8px;
+  border: 1px solid #e5e7eb;
+}
+
+.recommendation-item.priority-high {
+  border-left: 4px solid #ef4444;
+}
+
+.recommendation-item.priority-medium {
+  border-left: 4px solid #f59e0b;
+}
+
+.recommendation-item.priority-low {
+  border-left: 4px solid #16a34a;
+}
+
+.priority-badge {
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.priority-high .priority-badge { background: #fef2f2; color: #dc2626; }
+.priority-medium .priority-badge { background: #fffbeb; color: #d97706; }
+.priority-low .priority-badge { background: #f0fdf4; color: #16a34a; }
+
+.responsible-badge {
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  background: #eff6ff;
+  color: #2160f5;
+}
+
+.recommendation-item p {
+  margin: 8px 0 0;
+  color: #475569;
+  line-height: 1.5;
+}
+
+.default-recommendations {
+  background: #f9fafb;
+  border-radius: 8px;
+  padding: 20px;
+}
+
+.default-recommendations p {
+  margin: 12px 0;
+  color: #475569;
+  line-height: 1.6;
+}
+
+.default-recommendations strong {
+  color: #111827;
+}
