@@ -35,6 +35,18 @@ const deliveryMetaSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    providerMessageId: {
+      type: String,
+      default: "",
+    },
+    providerStatus: {
+      type: String,
+      default: "",
+    },
+    providerErrorCode: {
+      type: String,
+      default: "",
+    },
     attempts: {
       type: Number,
       default: 0,
@@ -43,7 +55,15 @@ const deliveryMetaSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    acceptedAt: {
+      type: Date,
+      default: null,
+    },
     sentAt: {
+      type: Date,
+      default: null,
+    },
+    deliveredAt: {
       type: Date,
       default: null,
     },
@@ -116,7 +136,7 @@ const notificationSchema = new mongoose.Schema(
     },
     deliveryStatus: {
       type: String,
-      enum: ["pending", "sent", "failed", "skipped"],
+      enum: ["pending", "accepted", "sent", "delivered", "failed", "skipped"],
       default: "sent",
     },
     dedupeKey: {
@@ -182,6 +202,7 @@ notificationSchema.index({ recipient: 1, isRead: 1, createdAt: -1 });
 notificationSchema.index({ recipient: 1, type: 1 });
 notificationSchema.index({ relatedStudent: 1, createdAt: -1 });
 notificationSchema.index({ deliveryStatus: 1, channel: 1, type: 1 });
+notificationSchema.index({ "deliveryMeta.providerMessageId": 1 });
 notificationSchema.index(
   { dedupeKey: 1 },
   {

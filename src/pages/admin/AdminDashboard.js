@@ -1,9 +1,11 @@
+
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import API from "../../config/api";
 
 import AdminSubjects from "./AdminSubjects";
+import AdminSupportQueries from "./AdminSupportQueries";
 
 import {
   LayoutDashboard,
@@ -26,6 +28,7 @@ import {
   ShieldCheck,
   RefreshCw,
   AlertCircle,
+  LifeBuoy,
 } from "lucide-react";
 
 import "./AdminDashboard.css";
@@ -129,6 +132,7 @@ function AdminDashboard() {
     { name: "Attendance", icon: ClipboardList },
     { name: "Academics", icon: BookOpen },
     { name: "Subjects", icon: BookOpen },
+    { name: "Support Queries", icon: LifeBuoy },
     { name: "Notifications", icon: Bell },
     { name: "Settings", icon: Settings },
   ];
@@ -3137,6 +3141,11 @@ function AdminDashboard() {
                 <AdminSubjects />
               )}
 
+              {/* SUPPORT QUERIES PAGE */}
+              {activeMenu === "Support Queries" && (
+                <AdminSupportQueries />
+              )}
+
               {/* NOTIFICATIONS PAGE */}
               {activeMenu === "Notifications" && renderNotificationsPage()}
 
@@ -3318,6 +3327,7 @@ const dashboardErrorStyle = {
   alignItems: "center",
   gap: "10px",
 };
+
 
 const emptyStateStyle = {
   textAlign: "center",

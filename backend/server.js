@@ -1,4 +1,3 @@
-
 const express = require("express");
 const cors = require("cors");
 const dotenv = require("dotenv");
@@ -145,6 +144,16 @@ app.use("/api/ai", require("./routes/aiRoutes"));
 // NOTIFICATION ROUTES
 // ===================================
 app.use("/api/notifications", require("./routes/notificationRoutes"));
+
+// ===================================
+// CHATBOT ROUTES
+// ===================================
+app.use("/api/chatbot", require("./routes/chatbotRoutes"));
+
+// ===================================
+// SUPPORT QUERY ROUTES
+// ===================================
+app.use("/api/support-queries", require("./routes/supportQueryRoutes"));
 
 // ===================================
 // ERROR HANDLING

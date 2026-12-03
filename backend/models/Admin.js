@@ -29,6 +29,13 @@ const adminSchema = new mongoose.Schema(
       enum: ["superadmin", "admin"],
     },
 
+    institutionCode: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: "",
+    },
+
     status: {
       type: String,
       enum: ["Active", "Inactive"],

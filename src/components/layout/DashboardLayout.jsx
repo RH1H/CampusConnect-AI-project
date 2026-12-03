@@ -9,6 +9,7 @@ import {
   UserRound,
   X,
 } from "lucide-react";
+import SupportChatbot from "../chatbot/SupportChatbot";
 
 export function DashboardLayout({
   portalLabel = "PORTAL",
@@ -238,6 +239,9 @@ export function DashboardLayout({
           © 2026 CampusConnect AI. All rights reserved.
         </footer>
       </div>
+
+      {/* Floating Support Chatbot (Student, Teacher, Parent Portals) */}
+      <SupportChatbot />
     </div>
   );
 }

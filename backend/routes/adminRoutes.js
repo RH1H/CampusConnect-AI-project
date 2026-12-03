@@ -1,7 +1,9 @@
+
 const express = require("express");
 const router = express.Router();
 
 const adminController = require("../controllers/adminController");
+const supportQueryController = require("../controllers/supportQueryController");
 const adminMiddleware = require("../middleware/adminMiddleware");
 
 // ==========================================
@@ -141,6 +143,24 @@ router.get(
 router.post(
   "/notifications",
   adminController.createNotification
+);
+
+// ==========================================
+// SUPPORT QUERY MANAGEMENT
+// ==========================================
+router.get(
+  "/support-queries",
+  supportQueryController.getAdminSupportQueries
+);
+
+router.get(
+  "/support-queries/teachers",
+  supportQueryController.getAdminAssignableTeachers
+);
+
+router.patch(
+  "/support-queries/:id",
+  supportQueryController.updateAdminSupportQuery
 );
 
 // ==========================================

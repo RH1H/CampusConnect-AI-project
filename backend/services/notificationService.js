@@ -1,9 +1,10 @@
 /**
  * Unified Notification Service (Single Source of Truth)
  *
- * Manages in-app notifications, Gmail SMTP email alerts (Nodemailer),
- * optional SMS alerts (Fast2SMS / Twilio), MongoDB delivery status tracking,
- * duplicate prevention, and safe retries.
+ * Manages in-app notifications, SMTP email alerts (Nodemailer),
+ * SMS alerts (Textbee primary free gateway + Plivo / Fast2SMS / Twilio support),
+ * MongoDB delivery tracking, duplicate prevention, delivery status sync,
+ * and safe retries.
  */
 
 const nodemailer = require("nodemailer");
@@ -32,16 +33,23 @@ const exactRegex = (value) =>
     "i"
   );
 
-// Strip emails, phone numbers, and credential strings before logging or persisting errors.
+// Strip emails, phone numbers, auth headers, and API keys before logging or storing errors.
 const sanitizeErrorMessage = (error) => {
   const raw =
     typeof error === "string"
       ? error
-      : error?.message || error?.code || "Notification delivery error";
+      : Array.isArray(error?.message)
+        ? error.message.join("; ")
+        : error?.message || error?.code || "Notification delivery error";
 
   return String(raw)
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[REDACTED_EMAIL]")
     .replace(/\+?\d[\d\s-]{7,}\d/g, "[REDACTED_PHONE]")
+    .replace(/(Basic|Bearer)\s+[A-Za-z0-9+/=._-]+/gi, "$1 [REDACTED_TOKEN]")
+    .replace(
+      /(api[_-]?key|auth[_-]?token|password|secret)=[^&\s]+/gi,
+      "$1=[REDACTED]"
+    )
     .slice(0, 300);
 };
 
@@ -60,6 +68,72 @@ const formatDisplayDate = (isoDate) => {
     timeZone: "UTC",
   })} (${isoDate})`;
 };
+
+/**
+ * Validate and normalize Indian mobile numbers.
+ * Accepts 10 digits, 0-prefixed 11 digits, 91-prefixed 12 digits, or +91 E.164
+ * (with optional spaces/hyphens). Indian mobile numbers must start with 6, 7, 8, or 9.
+ */
+const normalizeIndianMobile = (mobile) => {
+  const raw = String(mobile ?? "").trim();
+  if (!raw) {
+    return {
+      valid: false,
+      national10: "",
+      e164: "",
+      reason: "Parent mobile number is missing.",
+    };
+  }
+
+  if (!/^\+?[\d\s()-]+$/.test(raw)) {
+    return {
+      valid: false,
+      national10: "",
+      e164: "",
+      reason: "Invalid parent mobile number format.",
+    };
+  }
+
+  const hasPlus = raw.startsWith("+");
+  const digits = raw.replace(/\D/g, "");
+  let national10 = "";
+
+  if (hasPlus) {
+    if (digits.startsWith("91") && digits.length === 12) {
+      national10 = digits.slice(2);
+    }
+  } else if (digits.length === 10) {
+    national10 = digits;
+  } else if (digits.length === 11 && digits.startsWith("0")) {
+    national10 = digits.slice(1);
+  } else if (digits.length === 12 && digits.startsWith("91")) {
+    national10 = digits.slice(2);
+  }
+
+  if (!/^[6-9]\d{9}$/.test(national10)) {
+    return {
+      valid: false,
+      national10: "",
+      e164: "",
+      reason: "Invalid Indian mobile number.",
+    };
+  }
+
+  return {
+    valid: true,
+    national10,
+    e164: `+91${national10}`,
+    reason: "",
+  };
+};
+
+const formatIndianE164 = (mobile) => {
+  const parsed = normalizeIndianMobile(mobile);
+  return parsed.valid ? parsed.e164 : "";
+};
+
+const buildAbsenceSmsText = ({ studentName, subject, date }) =>
+  `Dear Parent, your child ${studentName || "Student"} was marked absent for ${subject || "Class"} on ${date || "today"}. Please check the CampusConnect AI Parent Portal for details.`;
 
 let cachedTransporter = null;
 
@@ -113,17 +187,6 @@ const getMailTransporter = () => {
   return cachedTransporter;
 };
 
-const formatIndianE164 = (mobile) => {
-  const digits = String(mobile || "").replace(/\D/g, "");
-  if (digits.length === 10) {
-    return `+91${digits}`;
-  }
-  if (digits.startsWith("91") && digits.length === 12) {
-    return `+${digits}`;
-  }
-  return `+${digits}`;
-};
-
 const fetchWithTimeout = async (url, options = {}, timeoutMs = DEFAULT_TIMEOUT_MS) => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -135,6 +198,289 @@ const fetchWithTimeout = async (url, options = {}, timeoutMs = DEFAULT_TIMEOUT_M
   } finally {
     clearTimeout(timer);
   }
+};
+
+const resolveSmsProvider = () => {
+  const explicit = String(process.env.SMS_PROVIDER || "").trim().toLowerCase();
+  if (explicit && ["textbee", "plivo", "fast2sms", "twilio"].includes(explicit)) {
+    return explicit;
+  }
+  if (process.env.TEXTBEE_API_KEY) {
+    return "textbee";
+  }
+  if (process.env.PLIVO_AUTH_ID && process.env.PLIVO_AUTH_TOKEN) {
+    return "plivo";
+  }
+  if (process.env.FAST2SMS_API_KEY) {
+    return "fast2sms";
+  }
+  if (
+    process.env.TWILIO_ACCOUNT_SID &&
+    process.env.TWILIO_AUTH_TOKEN &&
+    process.env.TWILIO_PHONE_NUMBER
+  ) {
+    return "twilio";
+  }
+  return "";
+};
+
+const sendViaTextbee = async ({ e164Mobile, message }) => {
+  const apiKey = process.env.TEXTBEE_API_KEY;
+  const deviceId = process.env.TEXTBEE_DEVICE_ID;
+  const baseUrl =
+    process.env.TEXTBEE_BASE_URL || "https://api.textbee.dev/api/v1";
+
+  if (!apiKey) {
+    return {
+      status: "skipped",
+      accepted: false,
+      sent: false,
+      skipped: true,
+      reason: "Textbee API key not configured.",
+    };
+  }
+
+  const payload = {
+    recipients: [e164Mobile],
+    message,
+  };
+
+  if (deviceId) {
+    payload.deviceId = deviceId;
+  }
+
+  const response = await fetchWithTimeout(`${baseUrl}/gateway/send-sms`, {
+    method: "POST",
+    headers: {
+      "x-api-key": apiKey,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+
+  const json = await response.json().catch(() => ({}));
+  const data = json?.data || json;
+
+  if (!response.ok || data?.success === false) {
+    throw new Error(
+      data?.message || json?.error || `Textbee HTTP ${response.status}`
+    );
+  }
+
+  const smsBatchId = String(data?.smsBatchId || "");
+  if (!smsBatchId) {
+    throw new Error("Textbee accepted request without returning smsBatchId.");
+  }
+
+  return {
+    status: "accepted",
+    accepted: true,
+    sent: false,
+    delivered: false,
+    provider: "Textbee",
+    providerMessageId: smsBatchId,
+    providerStatus: "queued",
+  };
+};
+
+const sendViaPlivo = async ({ e164Mobile, message }) => {
+  const authId = process.env.PLIVO_AUTH_ID;
+  const authToken = process.env.PLIVO_AUTH_TOKEN;
+  const powerpackUuid = process.env.PLIVO_POWERPACK_UUID;
+  const senderId = process.env.PLIVO_SENDER_ID || "CampusAI";
+  const callbackUrl =
+    process.env.PLIVO_STATUS_CALLBACK_URL || process.env.SMS_STATUS_CALLBACK_URL;
+
+  if (!authId || !authToken) {
+    return {
+      status: "skipped",
+      accepted: false,
+      sent: false,
+      skipped: true,
+      reason: "Plivo SMS credentials not configured.",
+    };
+  }
+
+  const authHeader = Buffer.from(`${authId}:${authToken}`).toString("base64");
+  const payload = {
+    dst: e164Mobile,
+    text: message,
+  };
+
+  if (powerpackUuid) {
+    payload.powerpack_uuid = powerpackUuid;
+  } else {
+    payload.src = senderId;
+  }
+
+  if (callbackUrl) {
+    payload.url = callbackUrl;
+    payload.method = "POST";
+  }
+
+  const response = await fetchWithTimeout(
+    `https://api.plivo.com/v1/Account/${encodeURIComponent(authId)}/Message/`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Basic ${authHeader}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(payload),
+    }
+  );
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.error || data.message || `Plivo HTTP ${response.status}`);
+  }
+
+  const messageUuid = Array.isArray(data.message_uuid)
+    ? String(data.message_uuid[0] || "")
+    : String(data.message_uuid || "");
+
+  if (!messageUuid) {
+    throw new Error("Plivo accepted request without returning message_uuid.");
+  }
+
+  return {
+    status: "accepted",
+    accepted: true,
+    sent: false,
+    delivered: false,
+    provider: "Plivo",
+    providerMessageId: messageUuid,
+    providerStatus: "queued",
+  };
+};
+
+const sendViaFast2Sms = async ({
+  national10,
+  message,
+  studentName,
+  subject,
+  date,
+}) => {
+  const apiKey = process.env.FAST2SMS_API_KEY;
+  if (!apiKey) {
+    return {
+      status: "skipped",
+      accepted: false,
+      sent: false,
+      skipped: true,
+      reason: "Fast2SMS API key not configured.",
+    };
+  }
+
+  const route = process.env.FAST2SMS_ROUTE || "q";
+  const body =
+    route === "dlt" &&
+    process.env.FAST2SMS_DLT_TEMPLATE_ID &&
+    process.env.FAST2SMS_SENDER_ID
+      ? {
+          route: "dlt",
+          sender_id: process.env.FAST2SMS_SENDER_ID,
+          message: process.env.FAST2SMS_DLT_TEMPLATE_ID,
+          variables_values: `${studentName || "Student"}|${subject || "Class"}|${date || ""}`,
+          flash: 0,
+          numbers: national10,
+        }
+      : {
+          route: "q",
+          message,
+          language: "english",
+          flash: 0,
+          numbers: national10,
+        };
+
+  const response = await fetchWithTimeout("https://www.fast2sms.com/dev/bulkV2", {
+    method: "POST",
+    headers: {
+      authorization: apiKey,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data.return === false) {
+    const errText = Array.isArray(data.message)
+      ? data.message.join("; ")
+      : data.message || `Fast2SMS HTTP ${response.status}`;
+    throw new Error(errText);
+  }
+
+  return {
+    status: "accepted",
+    accepted: true,
+    sent: false,
+    delivered: false,
+    provider: "Fast2SMS",
+    providerMessageId: String(data.request_id || ""),
+    providerStatus: "queued",
+  };
+};
+
+const sendViaTwilio = async ({ e164Mobile, message }) => {
+  const sid = process.env.TWILIO_ACCOUNT_SID;
+  const token = process.env.TWILIO_AUTH_TOKEN;
+  const fromNumber = process.env.TWILIO_PHONE_NUMBER;
+  const contentSid = process.env.TWILIO_CONTENT_SID;
+  const callbackUrl =
+    process.env.TWILIO_STATUS_CALLBACK_URL || process.env.SMS_STATUS_CALLBACK_URL;
+
+  if (!sid || !token || !fromNumber) {
+    return {
+      status: "skipped",
+      accepted: false,
+      sent: false,
+      skipped: true,
+      reason: "Twilio SMS credentials not configured.",
+    };
+  }
+
+  const authHeader = Buffer.from(`${sid}:${token}`).toString("base64");
+  const params = new URLSearchParams({
+    To: e164Mobile,
+    From: fromNumber,
+  });
+
+  if (contentSid) {
+    params.append("ContentSid", contentSid);
+  } else {
+    params.append("Body", message);
+  }
+
+  if (callbackUrl) {
+    params.append("StatusCallback", callbackUrl);
+  }
+
+  const response = await fetchWithTimeout(
+    `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Messages.json`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Basic ${authHeader}`,
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: params.toString(),
+    }
+  );
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.message || `Twilio HTTP ${response.status}`);
+  }
+
+  return {
+    status: "accepted",
+    accepted: true,
+    sent: false,
+    delivered: false,
+    provider: "Twilio",
+    providerMessageId: String(data.sid || ""),
+    providerStatus: String(data.status || "queued"),
+  };
 };
 
 const buildAbsenceDedupeKey = ({
@@ -279,96 +625,86 @@ const buildAbsenceEmailContent = ({
   return { emailSubject, text, html };
 };
 
-const sendSmsAlert = async ({ toMobile, message, smsEnabled = true }) => {
+const sendSmsAlert = async ({
+  toMobile,
+  message,
+  smsEnabled = true,
+  studentName = "",
+  subject = "",
+  date = "",
+}) => {
   if (smsEnabled === false || process.env.SMS_ENABLED === "false") {
     return {
       status: "skipped",
+      accepted: false,
       sent: false,
       skipped: true,
       reason: "SMS notifications disabled.",
     };
   }
 
-  const clean10Digit = String(toMobile || "").replace(/\D/g, "").slice(-10);
-
-  if (!clean10Digit || clean10Digit.length !== 10) {
+  const parsedMobile = normalizeIndianMobile(toMobile);
+  if (!parsedMobile.valid) {
     return {
       status: "skipped",
+      accepted: false,
       sent: false,
       skipped: true,
-      reason: "Invalid or missing parent mobile number.",
+      reason: parsedMobile.reason,
     };
   }
 
-  if (process.env.FAST2SMS_API_KEY) {
-    const response = await fetchWithTimeout(
-      "https://www.fast2sms.com/dev/bulkV2",
-      {
-        method: "POST",
-        headers: {
-          authorization: process.env.FAST2SMS_API_KEY,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          route: "q",
-          message,
-          language: "english",
-          flash: 0,
-          numbers: clean10Digit,
-        }),
-      }
-    );
+  const provider = resolveSmsProvider();
 
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok || data.return === false) {
-      throw new Error(data.message || "Fast2SMS request failed.");
-    }
-    return { status: "sent", sent: true, provider: "Fast2SMS" };
+  if (provider === "textbee") {
+    return sendViaTextbee({
+      e164Mobile: parsedMobile.e164,
+      message,
+    });
   }
 
-  if (
-    process.env.TWILIO_ACCOUNT_SID &&
-    process.env.TWILIO_AUTH_TOKEN &&
-    process.env.TWILIO_PHONE_NUMBER
-  ) {
-    const sid = process.env.TWILIO_ACCOUNT_SID;
-    const token = process.env.TWILIO_AUTH_TOKEN;
-    const authHeader = Buffer.from(`${sid}:${token}`).toString("base64");
-
-    const params = new URLSearchParams({
-      To: formatIndianE164(clean10Digit),
-      From: process.env.TWILIO_PHONE_NUMBER,
-      Body: message,
+  if (provider === "plivo") {
+    return sendViaPlivo({
+      e164Mobile: parsedMobile.e164,
+      message,
     });
+  }
 
-    const response = await fetchWithTimeout(
-      `https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Basic ${authHeader}`,
-          "Content-Type": "application/x-www-form-urlencoded",
-        },
-        body: params.toString(),
-      }
-    );
+  if (provider === "fast2sms") {
+    return sendViaFast2Sms({
+      national10: parsedMobile.national10,
+      message,
+      studentName,
+      subject,
+      date,
+    });
+  }
 
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      throw new Error(data.message || "Twilio SMS request failed.");
-    }
-    return { status: "sent", sent: true, provider: "Twilio" };
+  if (provider === "twilio") {
+    return sendViaTwilio({
+      e164Mobile: parsedMobile.e164,
+      message,
+    });
   }
 
   if (process.env.SMS_ENABLED === "true" && process.env.NODE_ENV === "test") {
-    return { status: "sent", sent: true, simulated: true, provider: "mock-sms" };
+    return {
+      status: "accepted",
+      accepted: true,
+      sent: false,
+      simulated: true,
+      provider: "mock-sms",
+      providerMessageId: `mock-${Date.now()}`,
+      providerStatus: "queued",
+    };
   }
 
   return {
     status: "skipped",
+    accepted: false,
     sent: false,
     skipped: true,
-    reason: "SMS provider not configured.",
+    reason: "SMS provider credentials not configured.",
   };
 };
 
@@ -527,12 +863,138 @@ const updateDeliveryRecord = async (notificationId, updateFields) => {
   );
 };
 
+const mapProviderStateToDeliveryStatus = (providerState) => {
+  const state = String(providerState || "").trim().toLowerCase();
+  if (state === "delivered") return "delivered";
+  if (state === "sent") return "sent";
+  if (["queued", "accepted", "sending", "pending", "dispatched"].includes(state)) {
+    return "accepted";
+  }
+  if (["failed", "undelivered", "rejected"].includes(state)) return "failed";
+  return "";
+};
+
+const fetchProviderMessageStatus = async ({ provider, providerMessageId }) => {
+  if (!providerMessageId) {
+    return null;
+  }
+
+  if (provider === "Textbee") {
+    const apiKey = process.env.TEXTBEE_API_KEY;
+    const baseUrl =
+      process.env.TEXTBEE_BASE_URL || "https://api.textbee.dev/api/v1";
+    if (!apiKey) return null;
+
+    const response = await fetchWithTimeout(
+      `${baseUrl}/gateway/messages?smsBatchId=${encodeURIComponent(providerMessageId)}`,
+      {
+        method: "GET",
+        headers: {
+          "x-api-key": apiKey,
+        },
+      }
+    );
+
+    const json = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(
+        json?.message || json?.error || `Textbee status HTTP ${response.status}`
+      );
+    }
+
+    const list = Array.isArray(json?.data?.messages)
+      ? json.data.messages
+      : Array.isArray(json?.messages)
+        ? json.messages
+        : Array.isArray(json?.data)
+          ? json.data
+          : [];
+
+    if (list.length === 0) {
+      return {
+        providerState: "pending",
+        errorCode: "",
+      };
+    }
+
+    const item = list[0];
+    return {
+      providerState: String(item.status || "pending").toLowerCase(),
+      errorCode: item.errorCode ? String(item.errorCode) : "",
+    };
+  }
+
+  if (provider === "Plivo") {
+    const authId = process.env.PLIVO_AUTH_ID;
+    const authToken = process.env.PLIVO_AUTH_TOKEN;
+    if (!authId || !authToken) return null;
+
+    const authHeader = Buffer.from(`${authId}:${authToken}`).toString("base64");
+    const response = await fetchWithTimeout(
+      `https://api.plivo.com/v1/Account/${encodeURIComponent(authId)}/Message/${encodeURIComponent(providerMessageId)}/`,
+      {
+        method: "GET",
+        headers: {
+          Authorization: `Basic ${authHeader}`,
+        },
+      }
+    );
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(data.error || data.message || `Plivo status HTTP ${response.status}`);
+    }
+
+    return {
+      providerState: String(data.message_state || "queued").toLowerCase(),
+      errorCode:
+        data.error_code && data.error_code !== "000" ? String(data.error_code) : "",
+    };
+  }
+
+  if (provider === "Twilio") {
+    const sid = process.env.TWILIO_ACCOUNT_SID;
+    const token = process.env.TWILIO_AUTH_TOKEN;
+    if (!sid || !token) return null;
+
+    const authHeader = Buffer.from(`${sid}:${token}`).toString("base64");
+    const response = await fetchWithTimeout(
+      `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Messages/${encodeURIComponent(providerMessageId)}.json`,
+      {
+        method: "GET",
+        headers: {
+          Authorization: `Basic ${authHeader}`,
+        },
+      }
+    );
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(data.message || `Twilio status HTTP ${response.status}`);
+    }
+
+    return {
+      providerState: String(data.status || "queued").toLowerCase(),
+      errorCode: data.error_code ? String(data.error_code) : "",
+    };
+  }
+
+  return null;
+};
+
 const dispatchChannelForAlert = async ({
   alert,
   channel,
   options = {},
 }) => {
-  const message = `${alert.studentName} (${alert.studentId}) was marked Absent for ${alert.subject} (${alert.course} - Section ${alert.section}) on ${alert.date}.`;
+  const message =
+    channel === "sms"
+      ? buildAbsenceSmsText({
+          studentName: alert.studentName,
+          subject: alert.subject,
+          date: alert.date,
+        })
+      : `${alert.studentName} (${alert.studentId}) was marked Absent for ${alert.subject} (${alert.course} - Section ${alert.section}) on ${alert.date}.`;
 
   let reservation;
   if (alert.parentId && alert.studentObjectId) {
@@ -544,7 +1006,11 @@ const dispatchChannelForAlert = async ({
     });
 
     if (reservation.duplicate) {
-      return { channel, status: "duplicate", notificationId: reservation.existing?._id || null };
+      return {
+        channel,
+        status: "duplicate",
+        notificationId: reservation.existing?._id || null,
+      };
     }
   }
 
@@ -558,7 +1024,8 @@ const dispatchChannelForAlert = async ({
           deliveryStatus: "skipped",
           "deliveryMeta.provider": "in_app",
           "deliveryMeta.lastAttemptAt": now,
-          "deliveryMeta.skippedReason": "In-app notifications disabled by parent preferences.",
+          "deliveryMeta.skippedReason":
+            "In-app notifications disabled by parent preferences.",
         });
         return { channel, status: "skipped", notificationId };
       }
@@ -569,6 +1036,7 @@ const dispatchChannelForAlert = async ({
         "deliveryMeta.attempts": 1,
         "deliveryMeta.lastAttemptAt": now,
         "deliveryMeta.sentAt": now,
+        "deliveryMeta.deliveredAt": now,
       });
       return { channel, status: "sent", notificationId };
     }
@@ -600,17 +1068,22 @@ const dispatchChannelForAlert = async ({
     }
 
     if (channel === "sms") {
-      const smsText = `CampusConnect AI: ${alert.studentName} (${alert.studentId}) was marked Absent for ${alert.subject} (${alert.course} - Sec ${alert.section}) on ${alert.date}.`;
       const outcome = options.smsSenderOverride
         ? await options.smsSenderOverride({
             toMobile: alert.toMobile,
-            message: smsText,
+            message,
             smsEnabled: alert.smsEnabled,
+            studentName: alert.studentName,
+            subject: alert.subject,
+            date: alert.date,
           })
         : await sendSmsAlert({
             toMobile: alert.toMobile,
-            message: smsText,
+            message,
             smsEnabled: alert.smsEnabled,
+            studentName: alert.studentName,
+            subject: alert.subject,
+            date: alert.date,
           });
 
       if (outcome.status === "skipped") {
@@ -619,18 +1092,46 @@ const dispatchChannelForAlert = async ({
           "deliveryMeta.lastAttemptAt": now,
           "deliveryMeta.skippedReason": outcome.reason || "Skipped",
         });
-        return { channel, status: "skipped", notificationId };
+        return {
+          channel,
+          status: "skipped",
+          notificationId,
+          reason: outcome.reason || "Skipped",
+        };
       }
 
+      const finalStatus =
+        outcome.status === "delivered"
+          ? "delivered"
+          : outcome.status === "sent"
+            ? "sent"
+            : "accepted";
+
       await updateDeliveryRecord(notificationId, {
-        deliveryStatus: "sent",
+        deliveryStatus: finalStatus,
         "deliveryMeta.provider": outcome.provider || "sms",
+        "deliveryMeta.providerMessageId": outcome.providerMessageId || "",
+        "deliveryMeta.providerStatus": outcome.providerStatus || "queued",
         "deliveryMeta.attempts": 1,
         "deliveryMeta.lastAttemptAt": now,
-        "deliveryMeta.sentAt": now,
+        "deliveryMeta.acceptedAt": now,
+        ...(finalStatus === "sent" || finalStatus === "delivered"
+          ? { "deliveryMeta.sentAt": now }
+          : {}),
+        ...(finalStatus === "delivered"
+          ? { "deliveryMeta.deliveredAt": now }
+          : {}),
         "deliveryMeta.errorReason": "",
       });
-      return { channel, status: "sent", notificationId };
+
+      return {
+        channel,
+        status: finalStatus,
+        notificationId,
+        provider: outcome.provider || "sms",
+        providerMessageId: outcome.providerMessageId || "",
+        providerStatus: outcome.providerStatus || "queued",
+      };
     }
 
     return { channel, status: "skipped", notificationId };
@@ -644,7 +1145,10 @@ const dispatchChannelForAlert = async ({
     });
 
     if (process.env.NODE_ENV !== "test") {
-      console.error(`Absence ${channel} delivery failed:`, error?.code || "DELIVERY_ERROR");
+      console.error(
+        `Absence ${channel} delivery failed:`,
+        error?.code || "DELIVERY_ERROR"
+      );
     }
 
     return { channel, status: "failed", notificationId, errorReason: safeReason };
@@ -656,6 +1160,8 @@ const sendAbsenceNotifications = async (alerts = [], options = {}) => {
     totalAlerts: alerts.length,
     inAppSent: 0,
     emailsSent: 0,
+    smsAccepted: 0,
+    smsDelivered: 0,
     smsSent: 0,
     skipped: 0,
     skippedDuplicates: 0,
@@ -663,37 +1169,268 @@ const sendAbsenceNotifications = async (alerts = [], options = {}) => {
     results: [],
   };
 
-  await Promise.allSettled(
-    alerts.map(async (alert) => {
-      const channelOutcomes = await Promise.all([
-        dispatchChannelForAlert({ alert, channel: "in_app", options }),
-        dispatchChannelForAlert({ alert, channel: "email", options }),
-        dispatchChannelForAlert({ alert, channel: "sms", options }),
-      ]);
+  const batchSize = 5;
+  for (let i = 0; i < alerts.length; i += batchSize) {
+    const batch = alerts.slice(i, i + batchSize);
+    await Promise.allSettled(
+      batch.map(async (alert) => {
+        const channelOutcomes = await Promise.all([
+          dispatchChannelForAlert({ alert, channel: "in_app", options }),
+          dispatchChannelForAlert({ alert, channel: "email", options }),
+          dispatchChannelForAlert({ alert, channel: "sms", options }),
+        ]);
 
-      for (const item of channelOutcomes) {
-        if (item.status === "duplicate") {
-          summary.skippedDuplicates += 1;
-        } else if (item.status === "skipped") {
-          summary.skipped += 1;
-        } else if (item.status === "failed") {
-          summary.failed += 1;
-        } else if (item.status === "sent") {
-          if (item.channel === "in_app") summary.inAppSent += 1;
-          if (item.channel === "email") summary.emailsSent += 1;
-          if (item.channel === "sms") summary.smsSent += 1;
+        for (const item of channelOutcomes) {
+          if (item.status === "duplicate") {
+            summary.skippedDuplicates += 1;
+          } else if (item.status === "skipped") {
+            summary.skipped += 1;
+          } else if (item.status === "failed") {
+            summary.failed += 1;
+          } else if (item.status === "accepted") {
+            if (item.channel === "sms") summary.smsAccepted += 1;
+          } else if (item.status === "delivered") {
+            if (item.channel === "sms") {
+              summary.smsDelivered += 1;
+              summary.smsSent += 1;
+            }
+          } else if (item.status === "sent") {
+            if (item.channel === "in_app") summary.inAppSent += 1;
+            if (item.channel === "email") summary.emailsSent += 1;
+            if (item.channel === "sms") summary.smsSent += 1;
+          }
         }
-      }
 
-      summary.results.push({
-        parentId: alert.parentId || null,
-        studentObjectId: alert.studentObjectId || null,
-        channels: channelOutcomes,
-      });
-    })
-  );
+        summary.results.push({
+          parentId: alert.parentId || null,
+          studentObjectId: alert.studentObjectId || null,
+          channels: channelOutcomes,
+        });
+      })
+    );
+  }
 
   return summary;
+};
+
+/**
+ * Poll Textbee/Plivo/Twilio for actual delivery status on SMS notifications
+ * that were accepted by the provider (`deliveryStatus: "accepted"` or `"sent"`).
+ */
+const syncSmsDeliveryStatus = async ({
+  institutionCode,
+  notificationIds,
+  limit = 50,
+} = {}) => {
+  const query = {
+    type: "attendance",
+    channel: "sms",
+    deliveryStatus: { $in: ["accepted", "sent"] },
+    "deliveryMeta.providerMessageId": { $exists: true, $ne: "" },
+  };
+
+  if (institutionCode) {
+    query.institutionCode = exactRegex(institutionCode);
+  }
+  if (Array.isArray(notificationIds) && notificationIds.length > 0) {
+    query._id = { $in: notificationIds };
+  }
+
+  const docs = await Notification.find(query)
+    .select("_id deliveryStatus deliveryMeta")
+    .limit(limit)
+    .lean();
+
+  const stats = {
+    checked: 0,
+    delivered: 0,
+    sent: 0,
+    stillQueued: 0,
+    failed: 0,
+    unchanged: 0,
+  };
+
+  for (const doc of docs) {
+    const provider = doc.deliveryMeta?.provider;
+    const providerMessageId = doc.deliveryMeta?.providerMessageId;
+
+    try {
+      const statusInfo = await fetchProviderMessageStatus({
+        provider,
+        providerMessageId,
+      });
+
+      if (!statusInfo) {
+        stats.unchanged += 1;
+        continue;
+      }
+
+      stats.checked += 1;
+      const mappedStatus = mapProviderStateToDeliveryStatus(statusInfo.providerState);
+      const now = new Date();
+
+      if (mappedStatus === "delivered") {
+        await updateDeliveryRecord(doc._id, {
+          deliveryStatus: "delivered",
+          "deliveryMeta.providerStatus": statusInfo.providerState,
+          "deliveryMeta.deliveredAt": now,
+          "deliveryMeta.sentAt": doc.deliveryMeta?.sentAt || now,
+          "deliveryMeta.providerErrorCode": "",
+        });
+        stats.delivered += 1;
+      } else if (mappedStatus === "sent") {
+        await updateDeliveryRecord(doc._id, {
+          deliveryStatus: "sent",
+          "deliveryMeta.providerStatus": statusInfo.providerState,
+          "deliveryMeta.sentAt": doc.deliveryMeta?.sentAt || now,
+        });
+        stats.sent += 1;
+      } else if (mappedStatus === "failed") {
+        await updateDeliveryRecord(doc._id, {
+          deliveryStatus: "failed",
+          "deliveryMeta.providerStatus": statusInfo.providerState,
+          "deliveryMeta.providerErrorCode": statusInfo.errorCode,
+          "deliveryMeta.errorReason": statusInfo.errorCode
+            ? `Carrier delivery failed (code ${statusInfo.errorCode}).`
+            : `Carrier reported status: ${statusInfo.providerState}.`,
+        });
+        stats.failed += 1;
+      } else {
+        await updateDeliveryRecord(doc._id, {
+          "deliveryMeta.providerStatus": statusInfo.providerState,
+        });
+        stats.stillQueued += 1;
+      }
+    } catch (error) {
+      stats.unchanged += 1;
+      if (process.env.NODE_ENV !== "test") {
+        console.error("SMS status sync failed:", error?.code || "SYNC_ERROR");
+      }
+    }
+  }
+
+  return stats;
+};
+
+/**
+ * Handle Textbee webhook events (`MESSAGE_SENT`, `MESSAGE_DELIVERED`, `MESSAGE_FAILED`).
+ */
+const processTextbeeStatusWebhook = async (payload = {}) => {
+  const smsBatchId = String(payload.smsBatchId || "").trim();
+  const rawEvent = String(payload.webhookEvent || payload.event || "").trim().toUpperCase();
+  let providerState = String(payload.status || "").trim().toLowerCase();
+
+  if (!providerState && rawEvent === "MESSAGE_SENT") providerState = "sent";
+  if (!providerState && rawEvent === "MESSAGE_DELIVERED") providerState = "delivered";
+  if (!providerState && rawEvent === "MESSAGE_FAILED") providerState = "failed";
+
+  if (!smsBatchId || !providerState) {
+    return { updated: false, reason: "Missing smsBatchId or status." };
+  }
+
+  const mappedStatus = mapProviderStateToDeliveryStatus(providerState);
+  if (!mappedStatus) {
+    return { updated: false, reason: "Unrecognized status value." };
+  }
+
+  const now = new Date();
+  const updateFields = {
+    deliveryStatus: mappedStatus,
+    "deliveryMeta.providerStatus": providerState,
+  };
+
+  if (mappedStatus === "sent") {
+    updateFields["deliveryMeta.sentAt"] = now;
+  } else if (mappedStatus === "delivered") {
+    updateFields["deliveryMeta.sentAt"] = now;
+    updateFields["deliveryMeta.deliveredAt"] = now;
+    updateFields["deliveryMeta.providerErrorCode"] = "";
+    updateFields["deliveryMeta.errorReason"] = "";
+  } else if (mappedStatus === "failed") {
+    const errorCode = String(payload.errorCode || "").trim();
+    updateFields["deliveryMeta.providerErrorCode"] = errorCode;
+    updateFields["deliveryMeta.errorReason"] = sanitizeErrorMessage(
+      payload.errorMessage || `Textbee reported status: ${providerState}`
+    );
+  }
+
+  const updatedDoc = await Notification.findOneAndUpdate(
+    {
+      channel: "sms",
+      "deliveryMeta.provider": "Textbee",
+      "deliveryMeta.providerMessageId": smsBatchId,
+    },
+    { $set: updateFields },
+    { returnDocument: "after" }
+  ).select("_id deliveryStatus");
+
+  if (!updatedDoc) {
+    return { updated: false, reason: "Matching notification record not found." };
+  }
+
+  return {
+    updated: true,
+    notificationId: updatedDoc._id,
+    deliveryStatus: updatedDoc.deliveryStatus,
+  };
+};
+
+/**
+ * Handle Plivo StatusCallback webhook updates (`MessageUUID`, `Status`, `ErrorCode`).
+ */
+const processPlivoStatusWebhook = async (payload = {}) => {
+  const messageUuid = String(payload.MessageUUID || payload.message_uuid || "").trim();
+  const providerState = String(payload.Status || payload.status || "").trim().toLowerCase();
+  const errorCode = String(payload.ErrorCode || payload.error_code || "").trim();
+
+  if (!messageUuid || !providerState) {
+    return { updated: false, reason: "Missing MessageUUID or Status." };
+  }
+
+  const mappedStatus = mapProviderStateToDeliveryStatus(providerState);
+  if (!mappedStatus) {
+    return { updated: false, reason: "Unrecognized status value." };
+  }
+
+  const now = new Date();
+  const updateFields = {
+    deliveryStatus: mappedStatus,
+    "deliveryMeta.providerStatus": providerState,
+  };
+
+  if (mappedStatus === "sent") {
+    updateFields["deliveryMeta.sentAt"] = now;
+  } else if (mappedStatus === "delivered") {
+    updateFields["deliveryMeta.sentAt"] = now;
+    updateFields["deliveryMeta.deliveredAt"] = now;
+    updateFields["deliveryMeta.providerErrorCode"] = "";
+    updateFields["deliveryMeta.errorReason"] = "";
+  } else if (mappedStatus === "failed") {
+    updateFields["deliveryMeta.providerErrorCode"] = errorCode;
+    updateFields["deliveryMeta.errorReason"] = errorCode
+      ? `Plivo delivery failed (code ${errorCode}).`
+      : `Plivo reported status: ${providerState}.`;
+  }
+
+  const updatedDoc = await Notification.findOneAndUpdate(
+    {
+      channel: "sms",
+      "deliveryMeta.provider": "Plivo",
+      "deliveryMeta.providerMessageId": messageUuid,
+    },
+    { $set: updateFields },
+    { returnDocument: "after" }
+  ).select("_id deliveryStatus");
+
+  if (!updatedDoc) {
+    return { updated: false, reason: "Matching notification record not found." };
+  }
+
+  return {
+    updated: true,
+    notificationId: updatedDoc._id,
+    deliveryStatus: updatedDoc.deliveryStatus,
+  };
 };
 
 /**
@@ -703,6 +1440,7 @@ const sendAbsenceNotifications = async (alerts = [], options = {}) => {
 const retryFailedNotifications = async ({
   institutionCode,
   notificationIds,
+  channels = ["email", "sms"],
   limit = 50,
   maxAttempts = 3,
   transporterOverride = null,
@@ -711,7 +1449,7 @@ const retryFailedNotifications = async ({
   const query = {
     type: "attendance",
     deliveryStatus: "failed",
-    channel: { $in: ["email", "sms"] },
+    channel: { $in: channels },
     "deliveryMeta.attempts": { $lt: maxAttempts },
   };
 
@@ -729,6 +1467,7 @@ const retryFailedNotifications = async ({
 
   const stats = {
     attempted: 0,
+    accepted: 0,
     sent: 0,
     skipped: 0,
     failed: 0,
@@ -760,7 +1499,9 @@ const retryFailedNotifications = async ({
     try {
       const [parent, student] = await Promise.all([
         Parent.findById(lockedDoc.recipient)
-          .select("firstName lastName email mobile status institutionCode notificationPreferences")
+          .select(
+            "firstName lastName email mobile status institutionCode notificationPreferences"
+          )
           .lean(),
         Student.findById(lockedDoc.relatedStudent)
           .select("studentId firstName lastName status institutionCode collegeName")
@@ -825,18 +1566,53 @@ const retryFailedNotifications = async ({
           stats.sent += 1;
         }
       } else if (lockedDoc.channel === "sms") {
-        const smsText = `CampusConnect AI: ${studentName} (${student.studentId}) was marked Absent for ${meta.subject} (${meta.course} - Sec ${meta.section}) on ${meta.attendanceDate}.`;
+        if (meta.providerMessageId && meta.provider) {
+          const existingRemote = await fetchProviderMessageStatus({
+            provider: meta.provider,
+            providerMessageId: meta.providerMessageId,
+          }).catch(() => null);
+
+          const mappedExisting = existingRemote
+            ? mapProviderStateToDeliveryStatus(existingRemote.providerState)
+            : "";
+
+          if (["accepted", "sent", "delivered"].includes(mappedExisting)) {
+            await updateDeliveryRecord(lockedDoc._id, {
+              deliveryStatus: mappedExisting,
+              "deliveryMeta.providerStatus": existingRemote.providerState,
+              "deliveryMeta.errorReason": "",
+              ...(mappedExisting === "delivered"
+                ? { "deliveryMeta.deliveredAt": now }
+                : {}),
+            });
+            if (mappedExisting === "accepted") stats.accepted += 1;
+            else stats.sent += 1;
+            continue;
+          }
+        }
+
+        const smsText = buildAbsenceSmsText({
+          studentName,
+          subject: meta.subject,
+          date: meta.attendanceDate,
+        });
         const smsEnabled = parent.notificationPreferences?.sms !== false;
         const outcome = smsSenderOverride
           ? await smsSenderOverride({
               toMobile: parent.mobile,
               message: smsText,
               smsEnabled,
+              studentName,
+              subject: meta.subject,
+              date: meta.attendanceDate,
             })
           : await sendSmsAlert({
               toMobile: parent.mobile,
               message: smsText,
               smsEnabled,
+              studentName,
+              subject: meta.subject,
+              date: meta.attendanceDate,
             });
 
         if (outcome.status === "skipped") {
@@ -848,15 +1624,33 @@ const retryFailedNotifications = async ({
           });
           stats.skipped += 1;
         } else {
+          const finalStatus =
+            outcome.status === "delivered"
+              ? "delivered"
+              : outcome.status === "sent"
+                ? "sent"
+                : "accepted";
+
           await updateDeliveryRecord(lockedDoc._id, {
-            deliveryStatus: "sent",
+            deliveryStatus: finalStatus,
             "deliveryMeta.attempts": nextAttempts,
             "deliveryMeta.lastAttemptAt": now,
-            "deliveryMeta.sentAt": now,
+            "deliveryMeta.acceptedAt": now,
+            ...(finalStatus === "sent" || finalStatus === "delivered"
+              ? { "deliveryMeta.sentAt": now }
+              : {}),
+            ...(finalStatus === "delivered"
+              ? { "deliveryMeta.deliveredAt": now }
+              : {}),
             "deliveryMeta.provider": outcome.provider || "sms",
+            "deliveryMeta.providerMessageId": outcome.providerMessageId || "",
+            "deliveryMeta.providerStatus": outcome.providerStatus || "queued",
+            "deliveryMeta.providerErrorCode": "",
             "deliveryMeta.errorReason": "",
           });
-          stats.sent += 1;
+
+          if (finalStatus === "accepted") stats.accepted += 1;
+          else stats.sent += 1;
         }
       }
     } catch (error) {
@@ -1016,8 +1810,14 @@ const notificationService = {
   sendAbsenceNotifications,
   sendEmailAlert,
   sendSmsAlert,
+  normalizeIndianMobile,
+  formatIndianE164,
+  buildAbsenceSmsText,
   resetMailTransporter,
   retryFailedNotifications,
+  syncSmsDeliveryStatus,
+  processTextbeeStatusWebhook,
+  processPlivoStatusWebhook,
 };
 
 module.exports = notificationService;

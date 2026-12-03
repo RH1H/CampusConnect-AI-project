@@ -1,4 +1,3 @@
-
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL || "http://localhost:5000/api";
 
@@ -77,6 +76,14 @@ const API = {
   notification:
     import.meta.env.VITE_NOTIFICATION_API_URL ||
     `${API_BASE_URL}/notifications`,
+
+  chatbot:
+    import.meta.env.VITE_CHATBOT_API_URL ||
+    `${API_BASE_URL}/chatbot`,
+
+  supportQuery:
+    import.meta.env.VITE_SUPPORT_QUERY_API_URL ||
+    `${API_BASE_URL}/support-queries`,
 };
 
 export default API;

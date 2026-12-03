@@ -388,6 +388,8 @@ const saveAttendance = async (req, res) => {
       totalAlerts: 0,
       inAppSent: 0,
       emailsSent: 0,
+      smsAccepted: 0,
+      smsDelivered: 0,
       smsSent: 0,
       skipped: 0,
       skippedDuplicates: 0,
