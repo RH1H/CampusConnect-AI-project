@@ -1,4 +1,3 @@
-
 const mongoose = require("mongoose");
 
 const parentSchema = new mongoose.Schema(
@@ -68,6 +67,21 @@ const parentSchema = new mongoose.Schema(
       type: String,
       enum: ["Pending", "Active", "Inactive"],
       default: "Pending",
+    },
+
+    notificationPreferences: {
+      email: {
+        type: Boolean,
+        default: true,
+      },
+      sms: {
+        type: Boolean,
+        default: true,
+      },
+      inApp: {
+        type: Boolean,
+        default: true,
+      },
     },
   },
   {

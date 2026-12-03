@@ -1,4 +1,5 @@
 const nodemailer = require("nodemailer");
+const notificationService = require("../services/notificationService");
 
 const escapeHtml = (value) =>
   String(value ?? "")
@@ -226,5 +227,9 @@ const sendAbsenceNotifications = async (alerts = []) => {
 };
 
 module.exports = {
-  sendAbsenceNotifications,
+  sendAbsenceNotifications: notificationService.sendAbsenceNotifications,
+  sendEmailAlert: notificationService.sendEmailAlert,
+  sendSmsAlert: notificationService.sendSmsAlert,
+  resetMailTransporter: notificationService.resetMailTransporter,
+  retryFailedNotifications: notificationService.retryFailedNotifications,
 };

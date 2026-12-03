@@ -1,5 +1,64 @@
 const mongoose = require("mongoose");
 
+const deliveryMetaSchema = new mongoose.Schema(
+  {
+    attendanceDate: {
+      type: String,
+      default: "",
+    },
+    subject: {
+      type: String,
+      default: "",
+    },
+    course: {
+      type: String,
+      default: "",
+    },
+    section: {
+      type: String,
+      default: "",
+    },
+    teacherAssignmentId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "TeacherAssignment",
+      default: null,
+    },
+    institutionName: {
+      type: String,
+      default: "",
+    },
+    remarks: {
+      type: String,
+      default: "",
+    },
+    provider: {
+      type: String,
+      default: "",
+    },
+    attempts: {
+      type: Number,
+      default: 0,
+    },
+    lastAttemptAt: {
+      type: Date,
+      default: null,
+    },
+    sentAt: {
+      type: Date,
+      default: null,
+    },
+    errorReason: {
+      type: String,
+      default: "",
+    },
+    skippedReason: {
+      type: String,
+      default: "",
+    },
+  },
+  { _id: false }
+);
+
 const notificationSchema = new mongoose.Schema(
   {
     recipient: {
@@ -50,9 +109,33 @@ const notificationSchema = new mongoose.Schema(
       ],
       required: true,
     },
+    channel: {
+      type: String,
+      enum: ["in_app", "email", "sms"],
+      default: "in_app",
+    },
+    deliveryStatus: {
+      type: String,
+      enum: ["pending", "sent", "failed", "skipped"],
+      default: "sent",
+    },
+    dedupeKey: {
+      type: String,
+      trim: true,
+      default: null,
+    },
+    deliveryMeta: {
+      type: deliveryMetaSchema,
+      default: () => ({}),
+    },
     relatedStudent: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Student",
+      default: null,
+    },
+    relatedAttendance: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Attendance",
       default: null,
     },
     relatedAssignment: {
@@ -98,5 +181,13 @@ const notificationSchema = new mongoose.Schema(
 notificationSchema.index({ recipient: 1, isRead: 1, createdAt: -1 });
 notificationSchema.index({ recipient: 1, type: 1 });
 notificationSchema.index({ relatedStudent: 1, createdAt: -1 });
+notificationSchema.index({ deliveryStatus: 1, channel: 1, type: 1 });
+notificationSchema.index(
+  { dedupeKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { dedupeKey: { $type: "string" } },
+  }
+);
 
 module.exports = mongoose.model("Notification", notificationSchema);

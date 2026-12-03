@@ -5,7 +5,7 @@ const TeacherAssignment = require("../models/TeacherAssignment");
 const Student = require("../models/Student");
 const Subject = require("../models/Subject");
 const Parent = require("../models/Parent");
-const { sendAbsenceNotifications } = require("../utils/notificationService");
+const { sendAbsenceNotifications } = require("../services/notificationService");
 
 // Normalize values for case-insensitive comparison.
 const normalize = (value) =>
@@ -87,7 +87,7 @@ const getEligibleStudents = async (assignment) => {
   }
 
   return Student.find(query).select(
-    "studentId firstName lastName institutionCode course department academicYear semester section selectedSubjects"
+    "studentId firstName lastName institutionCode collegeName course department academicYear semester section selectedSubjects"
   );
 };
 
@@ -142,7 +142,6 @@ const getLoggedInStudent = async (user) => {
     }
   }
 
-  // Support JWTs that store the institution's student ID, e.g. STU011.
   const studentId = user.studentId;
 
   if (studentId) {
@@ -151,7 +150,7 @@ const getLoggedInStudent = async (user) => {
     };
 
     if (user.institutionCode) {
-      query.institutionCode = user.institutionCode;
+      query.institutionCode = exactRegex(user.institutionCode);
     }
 
     return Student.findOne(query).select(
@@ -185,7 +184,7 @@ const getAssignmentStudents = async (req, res) => {
       students,
     });
   } catch (error) {
-    console.error("Get attendance students error:", error);
+    console.error("Get attendance students error:", error?.code || "FETCH_ERROR");
 
     return res.status(500).json({
       success: false,
@@ -254,7 +253,7 @@ const getAttendance = async (req, res) => {
       summary: createSummary(records),
     });
   } catch (error) {
-    console.error("Get attendance error:", error);
+    console.error("Get attendance error:", error?.code || "FETCH_ERROR");
 
     return res.status(500).json({
       success: false,
@@ -374,6 +373,7 @@ const saveAttendance = async (req, res) => {
       });
     }
 
+    // Save attendance first; notifications must only run after successful persistence.
     const attendance = await Attendance.create({
       assignment: assignment._id,
       teacher: req.teacher._id,
@@ -384,13 +384,15 @@ const saveAttendance = async (req, res) => {
       records: cleanRecords,
     });
 
-    // Notify linked Active parents for all Absent students
     let notificationSummary = {
       totalAlerts: 0,
+      inAppSent: 0,
       emailsSent: 0,
       smsSent: 0,
-      simulated: 0,
+      skipped: 0,
+      skippedDuplicates: 0,
       failed: 0,
+      results: [],
     };
 
     const absentRecords = cleanRecords.filter(
@@ -410,11 +412,15 @@ const saveAttendance = async (req, res) => {
           (record) => record.student
         );
 
+        // Verified and active parents belonging to the same institution
         const linkedParents = await Parent.find({
           student: { $in: absentStudentIds },
+          institutionCode: exactRegex(assignment.institutionCode),
           status: "Active",
         })
-          .select("firstName lastName email mobile student")
+          .select(
+            "firstName lastName email mobile student notificationPreferences"
+          )
           .lean();
 
         const alerts = [];
@@ -431,11 +437,22 @@ const saveAttendance = async (req, res) => {
 
           for (const parent of studentParents) {
             alerts.push({
+              attendanceId: attendance._id,
+              assignmentId: assignment._id,
+              parentId: parent._id,
+              studentObjectId: studentObj._id,
               toEmail: parent.email,
               toMobile: parent.mobile,
-              parentName: `${parent.firstName || ""} ${parent.lastName || ""}`.trim() || "Parent",
+              emailEnabled: parent.notificationPreferences?.email !== false,
+              smsEnabled: parent.notificationPreferences?.sms !== false,
+              inAppEnabled: parent.notificationPreferences?.inApp !== false,
+              parentName:
+                `${parent.firstName || ""} ${parent.lastName || ""}`.trim() ||
+                "Parent",
               studentName: `${studentObj.firstName || ""} ${studentObj.lastName || ""}`.trim(),
               studentId: studentObj.studentId,
+              institutionCode: assignment.institutionCode,
+              institutionName: studentObj.collegeName || "",
               subject: assignment.subject,
               course: assignment.course,
               section: assignment.section,
@@ -449,7 +466,10 @@ const saveAttendance = async (req, res) => {
           notificationSummary = await sendAbsenceNotifications(alerts);
         }
       } catch (notifyErr) {
-        console.error("Absence notification dispatch error:", notifyErr);
+        console.error(
+          "Absence notification dispatch error:",
+          notifyErr?.code || "DISPATCH_ERROR"
+        );
       }
     }
 
@@ -462,7 +482,7 @@ const saveAttendance = async (req, res) => {
       notifications: notificationSummary,
     });
   } catch (error) {
-    console.error("Save attendance error:", error);
+    console.error("Save attendance error:", error?.code || "SAVE_ERROR");
 
     if (error.code === 11000) {
       return res.status(403).json({
@@ -494,7 +514,7 @@ const getStudentAttendance = async (req, res) => {
     }
 
     const attendanceDocuments = await Attendance.find({
-      institutionCode: student.institutionCode,
+      institutionCode: exactRegex(student.institutionCode),
       "records.student": student._id,
     })
       .populate(
@@ -575,7 +595,7 @@ const getStudentAttendance = async (req, res) => {
           : "No attendance records available yet.",
     });
   } catch (error) {
-    console.error("Get student attendance error:", error);
+    console.error("Get student attendance error:", error?.code || "FETCH_ERROR");
 
     return res.status(500).json({
       success: false,
