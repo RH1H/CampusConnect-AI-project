@@ -1,4 +1,3 @@
-
 import {
   BrowserRouter,
   Routes,
@@ -25,6 +24,7 @@ import StudentAttendance from "./pages/student/StudentAttendance";
 import MySubjects from "./pages/student/MySubjects";
 import StudentAssignments from "./pages/student/StudentAssignments";
 import StudentAssignmentDetail from "./pages/student/StudentAssignmentDetail";
+import StudentStudyMaterials from "./pages/student/StudentStudyMaterials";
 import StudentTimetable from "./pages/student/StudentTimetable";
 import StudentExaminations from "./pages/student/StudentExaminations";
 import StudentAIProgress from "./pages/student/StudentAIProgress";
@@ -41,6 +41,7 @@ import TeacherClasses from "./pages/teacher/TeacherClasses";
 import TeacherStudents from "./pages/teacher/TeacherStudents";
 import TeacherAttendance from "./pages/teacher/TeacherAttendance";
 import TeacherAssignments from "./pages/teacher/TeacherAssignments";
+import TeacherStudyMaterials from "./pages/teacher/TeacherStudyMaterials";
 import TeacherTimetable from "./pages/teacher/TeacherTimetable";
 import TeacherAnnouncements from "./pages/teacher/TeacherAnnouncements";
 import TeacherReports from "./pages/teacher/TeacherReports";
@@ -280,6 +281,11 @@ function App() {
           />
 
           <Route
+            path="study-materials"
+            element={<StudentStudyMaterials />}
+          />
+
+          <Route
             path="assignments"
             element={<StudentAssignments />}
           />
@@ -379,6 +385,11 @@ function App() {
           <Route
             path="assignments"
             element={<TeacherAssignments />}
+          />
+
+          <Route
+            path="study-materials"
+            element={<TeacherStudyMaterials />}
           />
 
           <Route

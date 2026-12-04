@@ -126,6 +126,7 @@ const notificationSchema = new mongoose.Schema(
         "improvement_plan",
         "system",
         "announcement",
+        "study_material",
       ],
       required: true,
     },
@@ -163,6 +164,11 @@ const notificationSchema = new mongoose.Schema(
       ref: "Assignment",
       default: null,
     },
+    relatedStudyMaterial: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "StudyMaterial",
+      default: null,
+    },
     relatedMeeting: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Meeting",
@@ -172,6 +178,11 @@ const notificationSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "ImprovementPlan",
       default: null,
+    },
+    link: {
+      type: String,
+      trim: true,
+      default: "",
     },
     isRead: {
       type: Boolean,
@@ -201,6 +212,7 @@ const notificationSchema = new mongoose.Schema(
 notificationSchema.index({ recipient: 1, isRead: 1, createdAt: -1 });
 notificationSchema.index({ recipient: 1, type: 1 });
 notificationSchema.index({ relatedStudent: 1, createdAt: -1 });
+notificationSchema.index({ relatedStudyMaterial: 1 });
 notificationSchema.index({ deliveryStatus: 1, channel: 1, type: 1 });
 notificationSchema.index({ "deliveryMeta.providerMessageId": 1 });
 notificationSchema.index(

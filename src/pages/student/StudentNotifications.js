@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useOutletContext } from "react-router-dom";
+import { useNavigate, useOutletContext } from "react-router-dom";
 import {
   AlertTriangle,
   Bell,
@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Clock,
   FileText,
+  FolderOpen,
   GraduationCap,
   MessageSquare,
   RefreshCw,
@@ -25,6 +26,7 @@ import { DEMO_STUDENT_NOTIFICATIONS } from "../../data/demo/studentDemoData";
 const PAGE_SIZE = 20;
 
 function StudentNotifications() {
+  const navigate = useNavigate();
   const { demoMode, setUnreadNotifications } = useOutletContext();
 
   const [notifications, setNotifications] = useState([]);
@@ -124,6 +126,15 @@ function StudentNotifications() {
     });
   };
 
+  const handleNotificationClick = async (item) => {
+    if (!item.isRead) {
+      await handleMarkRead(item._id);
+    }
+    if (item.link) {
+      navigate(item.link);
+    }
+  };
+
   const handleMarkAllRead = async () => {
     if (!demoMode) {
       try {
@@ -146,6 +157,8 @@ function StudentNotifications() {
 
   const getTypeIcon = (type) => {
     switch (type) {
+      case "study_material":
+        return FolderOpen;
       case "assignment":
         return FileText;
       case "result":
@@ -272,15 +285,17 @@ function StudentNotifications() {
         <div className="space-y-3">
           {filteredNotifications.map((item) => {
             const Icon = getTypeIcon(item.type);
+            const isClickable = Boolean(!item.isRead || item.link);
+
             return (
               <div
                 key={item._id}
-                onClick={() => !item.isRead && handleMarkRead(item._id)}
+                onClick={() => isClickable && handleNotificationClick(item)}
                 className={`flex items-start justify-between gap-4 rounded-2xl border p-4 transition ${
                   item.isRead
                     ? "border-slate-200/80 bg-white"
-                    : "cursor-pointer border-blue-200 bg-blue-50/40 hover:bg-blue-50/70"
-                }`}
+                    : "border-blue-200 bg-blue-50/40 hover:bg-blue-50/70"
+                } ${isClickable ? "cursor-pointer" : ""}`}
               >
                 <div className="flex items-start gap-3.5 min-w-0">
                   <div

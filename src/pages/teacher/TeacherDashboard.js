@@ -17,6 +17,7 @@ import {
 
 import DashboardLayout from "../../components/layout/DashboardLayout";
 import { ErrorState, LoadingState } from "../../components/ui/StateViews";
+import { FolderOpen } from "lucide-react";
 import teacherService, {
   clearTeacherSession,
   extractArray,
@@ -40,6 +41,10 @@ const ROUTE_TITLES = [
   { path: "/teacher/dashboard/students", title: "Students" },
   { path: "/teacher/dashboard/attendance", title: "Attendance" },
   { path: "/teacher/dashboard/assignments", title: "Assignments" },
+  {
+  path: "/teacher/dashboard/study-materials",
+  title: "Study Materials",
+  },
   { path: "/teacher/dashboard/timetable", title: "Timetable" },
   { path: "/teacher/dashboard/announcements", title: "Announcements" },
   { path: "/teacher/dashboard/reports", title: "Reports" },
@@ -235,6 +240,11 @@ function TeacherDashboard() {
           activeAssignments.length > 0
             ? String(activeAssignments.length)
             : undefined,
+      },
+      {
+      label: "Study Materials",
+      to: "/teacher/dashboard/study-materials",
+      icon: FolderOpen,
       },
       {
         label: "Timetable",

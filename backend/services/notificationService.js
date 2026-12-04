@@ -17,6 +17,17 @@ const DEFAULT_SOCKET_TIMEOUT_MS = Number(
   process.env.NOTIFICATION_SOCKET_TIMEOUT_MS || 15000
 );
 
+const STUDY_MATERIAL_TYPE_LABELS = {
+  "Lecture Notes": "lecture notes",
+  "Lab Manuals": "lab manuals",
+  Syllabus: "syllabus",
+  "Previous Question Papers": "previous question papers",
+  "Reference Books": "reference books",
+  Presentations: "presentations",
+  "Reference Links": "reference links",
+  "Other Resources": "study resources",
+};
+
 const escapeHtml = (value) =>
   String(value ?? "")
     .replace(/&/g, "&amp;")
@@ -1667,6 +1678,176 @@ const retryFailedNotifications = async ({
   return stats;
 };
 
+/**
+ * Find active students eligible for a StudyMaterial based strictly on:
+ * institutionCode, course, academicYear, semester, section, and enrolled Subject ObjectId.
+ * Intentionally excludes department matching to support cross-department enrollment.
+ */
+const findEligibleStudentsForStudyMaterial = async (material) => {
+  if (!material || !material.subject) {
+    return [];
+  }
+
+  return Student.find({
+    institutionCode: exactRegex(material.institutionCode),
+    course: exactRegex(material.course),
+    academicYear: exactRegex(material.academicYear),
+    semester: exactRegex(material.semester),
+    section: exactRegex(material.section),
+    selectedSubjects: material.subject,
+    status: "Active",
+  })
+    .select("_id studentId firstName lastName institutionCode")
+    .lean();
+};
+
+const buildStudyMaterialDedupeKey = (materialId, studentId) =>
+  `study_material:${String(materialId)}:${String(studentId)}:in_app`;
+
+/**
+ * Dispatch deduplicated in-app notifications to eligible students when a study material is uploaded.
+ * Never throws, ensuring notification errors cannot corrupt or fail the uploaded material record.
+ */
+const sendStudyMaterialNotifications = async ({
+  material,
+  teacher = null,
+  students = null,
+} = {}) => {
+  const summary = {
+    totalEligible: 0,
+    sent: 0,
+    skippedDuplicates: 0,
+    failed: 0,
+  };
+
+  if (!material || !material._id) {
+    return summary;
+  }
+
+  try {
+    const eligibleStudents = Array.isArray(students)
+      ? students
+      : await findEligibleStudentsForStudyMaterial(material);
+
+    if (!eligibleStudents.length) {
+      return summary;
+    }
+
+    // Deduplicate student recipients in memory before DB check
+    const uniqueStudentsMap = new Map();
+    for (const student of eligibleStudents) {
+      if (student && student._id) {
+        uniqueStudentsMap.set(String(student._id), student);
+      }
+    }
+
+    const uniqueStudents = Array.from(uniqueStudentsMap.values());
+    summary.totalEligible = uniqueStudents.length;
+
+    const dedupeKeys = uniqueStudents.map((student) =>
+      buildStudyMaterialDedupeKey(material._id, student._id)
+    );
+
+    const existingDocs = await Notification.find({
+      dedupeKey: { $in: dedupeKeys },
+    })
+      .select("dedupeKey")
+      .lean();
+
+    const existingKeySet = new Set(existingDocs.map((doc) => doc.dedupeKey));
+
+    const typeLabel =
+      STUDY_MATERIAL_TYPE_LABELS[material.materialType] || "study resources";
+    const subjectLabel = material.subjectName || "your subject";
+    const materialLink = `/student/dashboard/study-materials?materialId=${String(
+      material._id
+    )}`;
+
+    const docsToInsert = [];
+
+    for (const student of uniqueStudents) {
+      const dedupeKey = buildStudyMaterialDedupeKey(material._id, student._id);
+      if (existingKeySet.has(dedupeKey)) {
+        summary.skippedDuplicates += 1;
+        continue;
+      }
+
+      docsToInsert.push({
+        recipient: student._id,
+        recipientModel: "Student",
+        recipientRole: "student",
+        sender: teacher?._id || material.teacher || null,
+        senderModel: teacher?._id || material.teacher ? "Teacher" : "System",
+        title: "New Study Material Available",
+        message: `Your teacher has uploaded new ${subjectLabel} ${typeLabel}. Visit Study Materials to access them.`,
+        type: "study_material",
+        channel: "in_app",
+        deliveryStatus: "sent",
+        dedupeKey,
+        deliveryMeta: {
+          subject: subjectLabel,
+          course: material.course || "",
+          section: material.section || "",
+          teacherAssignmentId: material.teacherAssignment || null,
+          sentAt: new Date(),
+        },
+        relatedStudent: student._id,
+        relatedStudyMaterial: material._id,
+        link: materialLink,
+        institutionCode: String(
+          material.institutionCode || student.institutionCode || ""
+        )
+          .trim()
+          .toUpperCase(),
+        priority: "medium",
+      });
+    }
+
+    if (!docsToInsert.length) {
+      return summary;
+    }
+
+    try {
+      const inserted = await Notification.insertMany(docsToInsert, {
+        ordered: false,
+      });
+      summary.sent = inserted.length;
+    } catch (insertError) {
+      if (insertError?.insertedDocs) {
+        summary.sent = insertError.insertedDocs.length;
+      }
+      if (Array.isArray(insertError?.writeErrors)) {
+        for (const writeErr of insertError.writeErrors) {
+          if (writeErr.code === 11000) {
+            summary.skippedDuplicates += 1;
+          } else {
+            summary.failed += 1;
+          }
+        }
+      } else if (insertError?.code === 11000) {
+        summary.skippedDuplicates += docsToInsert.length - summary.sent;
+      } else {
+        summary.failed += docsToInsert.length - summary.sent;
+        console.error(
+          "Study material notification insert warning:",
+          sanitizeErrorMessage(insertError)
+        );
+      }
+    }
+
+    return summary;
+  } catch (error) {
+    console.error(
+      "Study material notification dispatch error:",
+      sanitizeErrorMessage(error)
+    );
+    return {
+      ...summary,
+      failed: summary.totalEligible - summary.sent - summary.skippedDuplicates,
+    };
+  }
+};
+
 const notificationService = {
   createNotification: async (notificationData) => {
     try {
@@ -1807,6 +1988,8 @@ const notificationService = {
       .limit(limit);
   },
 
+  findEligibleStudentsForStudyMaterial,
+  sendStudyMaterialNotifications,
   sendAbsenceNotifications,
   sendEmailAlert,
   sendSmsAlert,

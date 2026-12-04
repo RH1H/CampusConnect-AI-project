@@ -68,6 +68,42 @@ export const extractArray = (data, key) => {
   return [];
 };
 
+const extractFilenameFromDisposition = (
+  disposition,
+  fallback = "study-material"
+) => {
+  if (!disposition || typeof disposition !== "string") return fallback;
+  const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+  if (utf8Match?.[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1].trim());
+    } catch {
+      // fall through
+    }
+  }
+  const asciiMatch = disposition.match(/filename="?([^";]+)"?/i);
+  if (asciiMatch?.[1]) {
+    return asciiMatch[1].trim();
+  }
+  return fallback;
+};
+
+export const parseBlobErrorMessage = async (
+  error,
+  fallback = "Unable to process file request."
+) => {
+  if (error?.response?.data instanceof Blob) {
+    try {
+      const text = await error.response.data.text();
+      const parsed = JSON.parse(text);
+      if (parsed?.message) return parsed.message;
+    } catch {
+      // ignore non-JSON blob errors
+    }
+  }
+  return error?.response?.data?.message || error?.message || fallback;
+};
+
 const studentService = {
   async getProfile() {
     const res = await axios.get(`${API.student}/profile`, getAuthConfig());
@@ -123,6 +159,98 @@ const studentService = {
       getAuthConfig()
     );
     return res.data;
+  },
+
+  // =====================================
+  // STUDY MATERIALS
+  // =====================================
+
+  async getStudyMaterials({
+    subject,
+    materialType,
+    search,
+    bookmarkedOnly,
+    recentOnly,
+  } = {}) {
+    const params = {};
+    if (subject && subject !== "all") params.subject = subject;
+    if (materialType && materialType !== "all") {
+      params.materialType = materialType;
+    }
+    if (search) params.search = search;
+    if (bookmarkedOnly) params.bookmarkedOnly = "true";
+    if (recentOnly) params.recentOnly = "true";
+
+    const res = await axios.get(
+      `${API.studyMaterial}/student`,
+      getAuthConfig({ params })
+    );
+    return res.data;
+  },
+
+  async getBookmarkedStudyMaterials() {
+    const res = await axios.get(
+      `${API.studyMaterial}/student/bookmarks`,
+      getAuthConfig()
+    );
+    return res.data;
+  },
+
+  async getStudyMaterialDetail(id) {
+    const res = await axios.get(
+      `${API.studyMaterial}/student/${id}`,
+      getAuthConfig()
+    );
+    return res.data;
+  },
+
+  async addStudyMaterialBookmark(id) {
+    const res = await axios.post(
+      `${API.studyMaterial}/student/${id}/bookmark`,
+      {},
+      getAuthConfig()
+    );
+    return res.data;
+  },
+
+  async removeStudyMaterialBookmark(id) {
+    const res = await axios.delete(
+      `${API.studyMaterial}/student/${id}/bookmark`,
+      getAuthConfig()
+    );
+    return res.data;
+  },
+
+  async fetchStudyMaterialPreviewBlob(id) {
+    const res = await axios.get(
+      `${API.studyMaterial}/student/${id}/preview`,
+      getAuthConfig({ responseType: "blob" })
+    );
+    return {
+      blob: res.data,
+      contentType:
+        res.headers?.["content-type"] || res.data?.type || "application/pdf",
+    };
+  },
+
+  async downloadStudyMaterialFile(id, fallbackName = "study-material") {
+    const res = await axios.get(
+      `${API.studyMaterial}/student/${id}/download`,
+      getAuthConfig({ responseType: "blob" })
+    );
+    const fileName = extractFilenameFromDisposition(
+      res.headers?.["content-disposition"],
+      fallbackName
+    );
+    const blobUrl = window.URL.createObjectURL(res.data);
+    const anchor = document.createElement("a");
+    anchor.href = blobUrl;
+    anchor.download = fileName;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.URL.revokeObjectURL(blobUrl);
+    return { fileName };
   },
 
   async getResults() {

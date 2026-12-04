@@ -118,6 +118,14 @@ app.use(
 );
 
 // ===================================
+// STUDY MATERIAL ROUTES
+// ===================================
+app.use(
+  "/api/study-materials",
+  require("./routes/studyMaterialRoutes")
+);
+
+// ===================================
 // MEETING ROUTES
 // ===================================
 app.use("/api/meetings", require("./routes/meetingRoutes"));

@@ -7,6 +7,7 @@ import {
   CalendarDays,
   ClipboardList,
   FileText,
+  FolderOpen,
   LayoutDashboard,
   MessageSquare,
   Settings,
@@ -35,6 +36,7 @@ import {
 const ROUTE_TITLES = [
   { path: "/student/dashboard/attendance", title: "Attendance" },
   { path: "/student/dashboard/subjects", title: "My Subjects" },
+  { path: "/student/dashboard/study-materials", title: "Study Materials" },
   { path: "/student/dashboard/assignments/", title: "Assignment Details" },
   { path: "/student/dashboard/assignments", title: "Assignments" },
   { path: "/student/dashboard/timetable", title: "Timetable" },
@@ -212,6 +214,11 @@ function StudentDashboard() {
         to: "/student/dashboard/subjects",
         icon: BookOpen,
         badge: activeSubjectCount > 0 ? String(activeSubjectCount) : undefined,
+      },
+      {
+        label: "Study Materials",
+        to: "/student/dashboard/study-materials",
+        icon: FolderOpen,
       },
       {
         label: "Assignments",
