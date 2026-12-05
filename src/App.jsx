@@ -1,3 +1,4 @@
+
 import {
   BrowserRouter,
   Routes,
@@ -31,6 +32,7 @@ import StudentAIProgress from "./pages/student/StudentAIProgress";
 import StudentNotifications from "./pages/student/StudentNotifications";
 import StudentMessages from "./pages/student/StudentMessages";
 import StudentSettings from "./pages/student/StudentSettings";
+import StudentLeaveManagement from "./pages/student/StudentLeaveManagement";
 
 // Teacher Portal
 import TeacherLogin from "./pages/teacher/TeacherLogin";
@@ -49,6 +51,7 @@ import TeacherMessages from "./pages/teacher/TeacherMessages";
 import TeacherProfile from "./pages/teacher/TeacherProfile";
 import TeacherSettings from "./pages/teacher/TeacherSettings";
 import TeacherAIAnalytics from "./pages/teacher/TeacherAIAnalytics";
+import TeacherLeaveRequests from "./pages/teacher/TeacherLeaveRequests";
 
 // Parent Portal
 import ParentLogin from "./pages/parent/ParentLogin";
@@ -62,12 +65,18 @@ import ParentMessages from "./pages/parent/ParentMessages";
 import ParentNotifications from "./pages/parent/ParentNotifications";
 import ParentMeetings from "./pages/parent/ParentMeetings";
 import ParentSettings from "./pages/parent/ParentSettings";
+import ParentLeaveManagement from "./pages/parent/ParentLeaveManagement";
 
 // Admin Portal
 import AdminLogin from "./pages/admin/AdminLogin";
 import AdminDashboard from "./pages/admin/AdminDashboard";
 import AdminSubjects from "./pages/admin/AdminSubjects";
 import AdminTeacherAssignments from "./pages/admin/AdminTeacherAssignments";
+
+// Academic Calendar & Exams - Phase 2
+import TeacherAcademicCalendar from "./pages/teacher/TeacherAcademicCalendar";
+import StudentAcademicCalendar from "./pages/student/StudentAcademicCalendar";
+import ParentAcademicCalendar from "./pages/parent/ParentAcademicCalendar";
 
 // ==========================================
 // HOME PAGE
@@ -276,6 +285,11 @@ function App() {
           />
 
           <Route
+            path="leave-management"
+            element={<StudentLeaveManagement />}
+          />
+
+          <Route
             path="subjects"
             element={<MySubjects />}
           />
@@ -303,6 +317,11 @@ function App() {
           <Route
             path="examinations"
             element={<StudentExaminations />}
+          />
+
+          <Route
+            path="academic-calendar"
+            element={<StudentAcademicCalendar />}
           />
 
           <Route
@@ -383,6 +402,11 @@ function App() {
           />
 
           <Route
+            path="leave-requests"
+            element={<TeacherLeaveRequests />}
+          />
+
+          <Route
             path="assignments"
             element={<TeacherAssignments />}
           />
@@ -395,6 +419,11 @@ function App() {
           <Route
             path="timetable"
             element={<TeacherTimetable />}
+          />
+
+          <Route
+            path="academic-calendar"
+            element={<TeacherAcademicCalendar />}
           />
 
           <Route
@@ -475,6 +504,11 @@ function App() {
           />
 
           <Route
+            path="leave-management"
+            element={<ParentLeaveManagement />}
+          />
+
+          <Route
             path="reports"
             element={<ParentReports />}
           />
@@ -497,6 +531,11 @@ function App() {
           <Route
             path="meetings"
             element={<ParentMeetings />}
+          />
+
+          <Route
+            path="academic-calendar"
+            element={<ParentAcademicCalendar />}
           />
 
           <Route

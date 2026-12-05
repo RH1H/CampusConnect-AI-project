@@ -49,3 +49,7 @@ backups/
 # Operating system files
 .DS_Store
 Thumbs.db
+
+# Private uploaded study materials
+private_uploads/
+backend/private_uploads/

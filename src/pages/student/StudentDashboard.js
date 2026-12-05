@@ -1,3 +1,4 @@
+
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
@@ -5,7 +6,9 @@ import {
   BookOpen,
   CalendarCheck,
   CalendarDays,
+  CalendarRange,
   ClipboardList,
+  FileCheck,
   FileText,
   FolderOpen,
   LayoutDashboard,
@@ -35,10 +38,12 @@ import {
 
 const ROUTE_TITLES = [
   { path: "/student/dashboard/attendance", title: "Attendance" },
+  { path: "/student/dashboard/leave-management", title: "Leave Management" },
   { path: "/student/dashboard/subjects", title: "My Subjects" },
   { path: "/student/dashboard/study-materials", title: "Study Materials" },
   { path: "/student/dashboard/assignments/", title: "Assignment Details" },
   { path: "/student/dashboard/assignments", title: "Assignments" },
+  { path: "/student/dashboard/academic-calendar", title: "Academic Calendar" },
   { path: "/student/dashboard/timetable", title: "Timetable" },
   { path: "/student/dashboard/examinations", title: "Examinations" },
   { path: "/student/dashboard/ai-progress", title: "AI Progress" },
@@ -210,6 +215,11 @@ function StudentDashboard() {
         icon: CalendarCheck,
       },
       {
+        label: "Leave Management",
+        to: "/student/dashboard/leave-management",
+        icon: FileCheck,
+      },
+      {
         label: "My Subjects",
         to: "/student/dashboard/subjects",
         icon: BookOpen,
@@ -228,6 +238,11 @@ function StudentDashboard() {
           pendingAssignmentsCount > 0
             ? String(pendingAssignmentsCount)
             : undefined,
+      },
+      {
+        label: "Academic Calendar",
+        to: "/student/dashboard/academic-calendar",
+        icon: CalendarRange,
       },
       {
         label: "Timetable",

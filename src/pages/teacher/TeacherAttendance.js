@@ -1,8 +1,10 @@
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import {
   AlertCircle,
   BookOpen,
+  CalendarCheck,
   CalendarDays,
   CheckCircle2,
   ClipboardCheck,
@@ -138,12 +140,13 @@ function TeacherAttendance() {
         ...r.student,
         status: r.status,
         remarks: r.remarks || "",
+        approvedLeave: null,
       }))
     );
     setLoading(false);
   }, []);
 
-  // Load students & saved attendance when class or date changes
+  // Load students, saved attendance, and approved leaves when class or date changes
   useEffect(() => {
     if (!selectedAssign) return;
 
@@ -168,6 +171,7 @@ function TeacherAttendance() {
         const studentList = extractArray(studentRes, "students");
         const locked = Boolean(attendanceRes?.isLocked);
         const existingRecords = extractArray(attendanceRes, "records");
+        const approvedLeavesMap = attendanceRes?.approvedLeaves || {};
 
         const existingMap = new Map();
         existingRecords.forEach((record) => {
@@ -187,10 +191,21 @@ function TeacherAttendance() {
         setStudents(
           studentList.map((student) => {
             const existing = existingMap.get(String(student._id));
+            const approvedLeave =
+              approvedLeavesMap[String(student._id)] || null;
+
+            // Preserve existing/locked records; never auto-mark approved-leave students Present
+            const initialStatus = existing
+              ? existing.status
+              : approvedLeave
+              ? "Absent"
+              : "Present";
+
             return {
               ...student,
-              status: existing?.status || "Present",
+              status: initialStatus,
               remarks: existing?.remarks || "",
+              approvedLeave,
             };
           })
         );
@@ -261,10 +276,18 @@ function TeacherAttendance() {
 
   const markAllPresent = () => {
     if (isLocked || loading || students.length === 0) return;
+    // Do not auto-mark students with an approved leave as Present
     setStudents((prev) =>
-      prev.map((student) => ({ ...student, status: "Present" }))
+      prev.map((student) =>
+        student.approvedLeave
+          ? student
+          : { ...student, status: "Present" }
+      )
     );
-    showMessage("success", "All students marked as Present.");
+    showMessage(
+      "success",
+      "Marked all non-leave students as Present. Students on approved leave were kept unchanged."
+    );
   };
 
   const filteredStudents = useMemo(() => {
@@ -283,6 +306,7 @@ function TeacherAttendance() {
   const total = students.length;
   const present = students.filter((s) => s.status === "Present").length;
   const absent = students.filter((s) => s.status === "Absent").length;
+  const approvedLeaveCount = students.filter((s) => Boolean(s.approvedLeave)).length;
   const attendanceRate =
     total > 0 ? Number(((present / total) * 100).toFixed(1)) : 0;
 
@@ -324,15 +348,22 @@ function TeacherAttendance() {
       setIsLocked(true);
 
       const notifyCount = res?.notifications?.totalAlerts || 0;
+      const suppressedCount =
+        res?.notifications?.suppressedApprovedLeave || 0;
       const notifyNote =
         notifyCount > 0
           ? ` Parent email/SMS alerts triggered for ${notifyCount} parent(s).`
+          : "";
+      const leaveNote =
+        suppressedCount > 0
+          ? ` Absence alerts suppressed for ${suppressedCount} student(s) on approved leave.`
           : "";
 
       showMessage(
         "success",
         (res?.message || "Attendance submitted successfully and is now locked.") +
-          notifyNote
+          notifyNote +
+          leaveNote
       );
     } catch (err) {
       const status = err.response?.status;
@@ -534,6 +565,16 @@ function TeacherAttendance() {
             </div>
           ) : null}
 
+          {approvedLeaveCount > 0 ? (
+            <div className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800">
+              <CalendarCheck className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+              <p>
+                <strong>{approvedLeaveCount}</strong> student(s) in this class have an{" "}
+                <strong>Approved Leave</strong> on {date}. They are highlighted below and are not automatically marked Present. Absence alerts are automatically suppressed for approved leave.
+              </p>
+            </div>
+          ) : null}
+
           <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
             <StatCard
               icon={Users}
@@ -586,7 +627,14 @@ function TeacherAttendance() {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {filteredStudents.map((student, idx) => (
-                    <tr key={student._id} className="hover:bg-slate-50/70">
+                    <tr
+                      key={student._id}
+                      className={
+                        student.approvedLeave
+                          ? "bg-amber-50/40 hover:bg-amber-50/70"
+                          : "hover:bg-slate-50/70"
+                      }
+                    >
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2.5">
                           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-50 text-xs font-bold text-[#2160F5]">
@@ -595,11 +643,25 @@ function TeacherAttendance() {
                               .toUpperCase()}
                           </div>
                           <div>
-                            <p className="font-semibold text-slate-900">
-                              {student.firstName} {student.lastName}
-                            </p>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="font-semibold text-slate-900">
+                                {student.firstName} {student.lastName}
+                              </p>
+                              {student.approvedLeave ? (
+                                <span
+                                  title={`Approved ${student.approvedLeave.leaveType} Leave (${student.approvedLeave.leaveId}): ${student.approvedLeave.startDateKey} to ${student.approvedLeave.endDateKey}`}
+                                  className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800"
+                                >
+                                  <CalendarCheck className="h-3 w-3" />
+                                  Approved Leave ({student.approvedLeave.leaveType})
+                                </span>
+                              ) : null}
+                            </div>
                             <p className="text-[11px] text-slate-400">
                               Student {idx + 1}
+                              {student.approvedLeave
+                                ? ` · ${student.approvedLeave.startDateKey} to ${student.approvedLeave.endDateKey}`
+                                : ""}
                             </p>
                           </div>
                         </div>

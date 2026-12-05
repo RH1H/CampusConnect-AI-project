@@ -1,3 +1,4 @@
+
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL ||
   "http://localhost:5000/api";
@@ -68,6 +69,16 @@ const API = {
   studyMaterial:
     import.meta.env.VITE_STUDY_MATERIAL_API_URL ||
     `${API_BASE_URL}/study-materials`,
+
+  // Academic Calendar APIs - Phase 2 (NEW)
+  academicCalendar:
+    import.meta.env.VITE_ACADEMIC_CALENDAR_API_URL ||
+    `${API_BASE_URL}/academic-calendar`,
+
+  // Exam Schedule APIs - Phase 2 (NEW)
+  examSchedule:
+    import.meta.env.VITE_EXAM_SCHEDULE_API_URL ||
+    `${API_BASE_URL}/exam-schedules`,
 
   // Meeting APIs
   meeting:

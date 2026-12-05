@@ -1,3 +1,4 @@
+
 /**
  * Unified Notification Service (Single Source of Truth)
  *
@@ -43,6 +44,9 @@ const exactRegex = (value) =>
       .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
     "i"
   );
+
+const normalizeLower = (value) =>
+  String(value ?? "").trim().toLowerCase();
 
 // Strip emails, phone numbers, auth headers, and API keys before logging or storing errors.
 const sanitizeErrorMessage = (error) => {
@@ -1848,6 +1852,1227 @@ const sendStudyMaterialNotifications = async ({
   }
 };
 
+// ==========================================
+// EXAM SCHEDULE NOTIFICATIONS - PHASE 2
+// ==========================================
+
+const sendExamScheduleNotifications = async ({
+  exam,
+  action = "published",
+  adminId = null,
+}) => {
+  const summary = {
+    studentsNotified: 0,
+    teachersNotified: 0,
+    parentsNotified: 0,
+  };
+
+  if (
+    !exam?._id ||
+    !exam.institutionCode ||
+    !["published", "updated", "cancelled"].includes(action)
+  ) {
+    return summary;
+  }
+
+  try {
+    const TeacherAssignment = require("../models/TeacherAssignment");
+
+    const query = {
+      institutionCode: exactRegex(exam.institutionCode),
+      course: exactRegex(exam.course),
+      academicYear: exactRegex(exam.academicYear),
+      semester: exactRegex(exam.semester),
+      section: exactRegex(exam.section),
+      status: "Active",
+    };
+
+    const [students, assignments] = await Promise.all([
+      Student.find({
+        ...query,
+        ...(exam.subject
+          ? { selectedSubjects: exam.subject._id || exam.subject }
+          : {}),
+      })
+        .select("_id")
+        .lean(),
+
+      TeacherAssignment.find(query)
+        .select("teacher")
+        .lean(),
+    ]);
+
+    const parents = await Parent.find({
+      student: { $in: students.map((s) => s._id) },
+      institutionCode: query.institutionCode,
+      status: "Active",
+    })
+      .select("_id student notificationPreferences")
+      .lean();
+
+    const title = {
+      published: "New Exam Scheduled",
+      updated: "Exam Schedule Updated",
+      cancelled: "Exam Cancelled",
+    }[action];
+
+    const date = new Date(exam.examDate).toLocaleDateString("en-IN", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      timeZone: "Asia/Kolkata",
+    });
+
+    const message =
+      action === "cancelled"
+        ? `The examination for ${exam.subjectName} (${exam.subjectCode}) scheduled on ${date} has been cancelled.`
+        : `The ${exam.examName} for ${exam.subjectName} (${exam.subjectCode}) is scheduled on ${date} from ${exam.startTime} to ${exam.endTime} at ${exam.examHall}.`;
+
+    const revision = exam.updatedAt
+      ? new Date(exam.updatedAt).getTime()
+      : "initial";
+
+    const docs = [];
+
+    const add = (
+      id,
+      model,
+      heading,
+      text,
+      link,
+      relatedStudent = null
+    ) =>
+      docs.push({
+        recipient: id,
+        recipientModel: model,
+        recipientRole: model.toLowerCase(),
+        sender: adminId,
+        senderModel: adminId ? "Admin" : "System",
+        title: heading,
+        message: text,
+        type: "exam",
+        channel: "in_app",
+        deliveryStatus: "sent",
+        dedupeKey:
+          action === "UPDATED"
+            ? `exam:${exam._id}:${model}:${id}:updated:${revision}`
+            : `exam:${exam._id}:${model}:${id}:${action}`,
+        relatedExam: exam._id,
+        relatedStudent,
+        link,
+        institutionCode: exam.institutionCode,
+        priority: "high",
+      });
+
+    for (const student of students) {
+      add(
+        student._id,
+        "Student",
+        title,
+        message,
+        "/student/dashboard/examinations",
+        student._id
+      );
+    }
+
+    const uniqueTeachers = new Set(
+      assignments
+        .filter((assignment) => assignment.teacher)
+        .map((assignment) => String(assignment.teacher))
+    );
+
+    for (const teacherId of uniqueTeachers) {
+      add(
+        teacherId,
+        "Teacher",
+        `Faculty Notice: ${title}`,
+        `Examination notice for your class (${exam.course} Sec ${exam.section}): ${message}`,
+        "/teacher/dashboard/academic-calendar"
+      );
+    }
+
+    for (const parent of parents) {
+      if (parent.notificationPreferences?.inApp !== false) {
+        add(
+          parent._id,
+          "Parent",
+          `Child Exam Notice: ${title}`,
+          message,
+          "/parent/dashboard/academic-calendar",
+          parent.student
+        );
+      }
+    }
+
+    for (const doc of docs) {
+      try {
+        await Notification.create(doc);
+        summary[`${doc.recipientRole}sNotified`] += 1;
+      } catch (error) {
+        if (error?.code !== 11000) {
+          console.error(
+            "Exam notification insert error:",
+            sanitizeErrorMessage(error)
+          );
+        }
+      }
+    }
+  } catch (error) {
+    console.error(
+      "Exam notification error:",
+      sanitizeErrorMessage(error)
+    );
+  }
+
+  return summary;
+};
+
+// ==========================================
+// AUTOMATIC EXAM REMINDERS - PHASE 2
+// ==========================================
+
+const EXAM_TIME_ZONE = "Asia/Kolkata";
+const EXAM_REMINDER_INTERVAL_MS = 30 * 60 * 1000;
+const EXAM_REMINDER_HOURS = 24;
+
+const getExamStartDateTime = (exam) => {
+  if (!exam?.examDate || !exam?.startTime) {
+    return null;
+  }
+
+  const examDate = new Date(exam.examDate);
+
+  if (Number.isNaN(examDate.getTime())) {
+    return null;
+  }
+
+  const startTime = String(exam.startTime).trim();
+
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(startTime)) {
+    return null;
+  }
+
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: EXAM_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(examDate);
+
+  const year = parts.find((part) => part.type === "year")?.value;
+  const month = parts.find((part) => part.type === "month")?.value;
+  const day = parts.find((part) => part.type === "day")?.value;
+
+  if (!year || !month || !day) {
+    return null;
+  }
+
+  const examStart = new Date(
+    `${year}-${month}-${day}T${startTime}:00+05:30`
+  );
+
+  if (Number.isNaN(examStart.getTime())) {
+    return null;
+  }
+
+  return examStart;
+};
+
+const formatExamReminderDate = (value) => {
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+
+  return date.toLocaleDateString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    timeZone: EXAM_TIME_ZONE,
+  });
+};
+
+let examReminderRunning = false;
+
+const dispatchDueExamReminders = async (
+  hoursAhead = EXAM_REMINDER_HOURS
+) => {
+  const summary = {
+    checkedExams: 0,
+    eligibleExams: 0,
+    studentsNotified: 0,
+    parentsNotified: 0,
+    teachersNotified: 0,
+    skippedDuplicates: 0,
+    failed: 0,
+  };
+
+  if (examReminderRunning) {
+    return {
+      ...summary,
+      skipped: true,
+      reason: "Exam reminder dispatch already running.",
+    };
+  }
+
+  const reminderHours = Number(hoursAhead);
+
+  if (!Number.isFinite(reminderHours) || reminderHours <= 0) {
+    return {
+      ...summary,
+      skipped: true,
+      reason: "Invalid reminder duration.",
+    };
+  }
+
+  examReminderRunning = true;
+
+  try {
+    const ExamSchedule = require("../models/ExamSchedule");
+    const TeacherAssignment = require("../models/TeacherAssignment");
+    const Teacher = require("../models/Teacher");
+
+    const now = new Date();
+    const horizon = new Date(
+      now.getTime() + reminderHours * 60 * 60 * 1000
+    );
+    const searchStart = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    const searchEnd = new Date(horizon.getTime() + 24 * 60 * 60 * 1000);
+
+    const upcomingExams = await ExamSchedule.find({
+      status: "Published",
+      examDate: {
+        $gte: searchStart,
+        $lte: searchEnd,
+      },
+    })
+      .sort({
+        examDate: 1,
+        startTime: 1,
+      })
+      .lean();
+
+    summary.checkedExams = upcomingExams.length;
+
+    for (const exam of upcomingExams) {
+      try {
+        const examStart = getExamStartDateTime(exam);
+
+        if (!examStart) {
+          continue;
+        }
+
+        if (
+          examStart.getTime() <= now.getTime() ||
+          examStart.getTime() > horizon.getTime()
+        ) {
+          continue;
+        }
+
+        summary.eligibleExams += 1;
+
+        const cohortQuery = {
+          institutionCode: exactRegex(exam.institutionCode),
+          course: exactRegex(exam.course),
+          academicYear: exactRegex(exam.academicYear),
+          semester: exactRegex(exam.semester),
+          section: exactRegex(exam.section),
+          status: "Active",
+        };
+
+        const subjectId = exam.subject?._id || exam.subject;
+        const studentQuery = { ...cohortQuery };
+
+        if (subjectId) {
+          studentQuery.$or = [
+            { selectedSubjects: subjectId },
+            { selectedSubjects: { $exists: false } },
+            { selectedSubjects: { $size: 0 } },
+          ];
+        }
+
+        const [students, assignments] = await Promise.all([
+          Student.find(studentQuery).select("_id").lean(),
+          TeacherAssignment.find(cohortQuery).select("teacher").lean(),
+        ]);
+
+        const studentIds = students.map((student) => student._id);
+        const teacherIds = [
+          ...new Set(
+            assignments
+              .filter((assignment) => assignment.teacher)
+              .map((assignment) => String(assignment.teacher))
+          ),
+        ];
+
+        const [parents, teachers] = await Promise.all([
+          Parent.find({
+            student: { $in: studentIds },
+            institutionCode: exactRegex(exam.institutionCode),
+            status: "Active",
+          })
+            .select("_id student notificationPreferences")
+            .lean(),
+
+          Teacher.find({
+            _id: { $in: teacherIds },
+            institutionCode: exactRegex(exam.institutionCode),
+            status: "Active",
+          })
+            .select("_id")
+            .lean(),
+        ]);
+
+        const displayDate = formatExamReminderDate(exam.examDate);
+        const remainingMinutes = Math.ceil(
+          (examStart.getTime() - Date.now()) / (60 * 1000)
+        );
+
+        if (remainingMinutes <= 0) {
+          continue;
+        }
+
+        const remainingHours = Math.floor(remainingMinutes / 60);
+        const remainingMins = remainingMinutes % 60;
+
+        const remainingText =
+          remainingHours > 0
+            ? `${remainingHours} hour(s) and ${remainingMins} minute(s)`
+            : `${remainingMins} minute(s)`;
+
+        const message =
+          `Reminder: ${exam.examName} for ` +
+          `${exam.subjectName} (${exam.subjectCode}) ` +
+          `is scheduled on ${displayDate} ` +
+          `from ${exam.startTime} to ${exam.endTime} IST ` +
+          `at ${exam.examHall}. ` +
+          `The examination starts in approximately ` +
+          `${remainingText}. ` +
+          `Please report 15 minutes before the exam.`;
+
+        const docs = [];
+
+        const addReminder = ({
+          recipient,
+          recipientModel,
+          recipientRole,
+          title,
+          link,
+          relatedStudent = null,
+          priority = "high",
+        }) => {
+          docs.push({
+            recipient,
+            recipientModel,
+            recipientRole,
+            sender: null,
+            senderModel: "System",
+            title,
+            message,
+            type: "exam",
+            channel: "in_app",
+            deliveryStatus: "sent",
+            dedupeKey:
+              `exam_reminder:${exam._id}:` +
+              `${recipientModel}:${recipient}`,
+            relatedExam: exam._id,
+            relatedStudent,
+            institutionCode: exam.institutionCode,
+            link,
+            priority,
+            isRead: false,
+            deliveryMeta: {
+              provider: "in_app",
+              attempts: 1,
+              lastAttemptAt: new Date(),
+              sentAt: new Date(),
+              deliveredAt: new Date(),
+            },
+          });
+        };
+
+        for (const student of students) {
+          addReminder({
+            recipient: student._id,
+            recipientModel: "Student",
+            recipientRole: "student",
+            title: "Upcoming Examination Reminder",
+            relatedStudent: student._id,
+            link: "/student/dashboard/examinations",
+            priority: "high",
+          });
+        }
+
+        for (const parent of parents) {
+          if (parent.notificationPreferences?.inApp === false) {
+            continue;
+          }
+
+          addReminder({
+            recipient: parent._id,
+            recipientModel: "Parent",
+            recipientRole: "parent",
+            title: "Child Examination Reminder",
+            relatedStudent: parent.student,
+            link: "/parent/dashboard/academic-calendar",
+            priority: "high",
+          });
+        }
+
+        for (const teacher of teachers) {
+          addReminder({
+            recipient: teacher._id,
+            recipientModel: "Teacher",
+            recipientRole: "teacher",
+            title: "Class Examination Reminder",
+            link: "/teacher/dashboard/academic-calendar",
+            priority: "medium",
+          });
+        }
+
+        const currentExam = await ExamSchedule.findById(exam._id)
+          .select("status examDate startTime updatedAt")
+          .lean();
+
+        if (
+          !currentExam ||
+          currentExam.status !== "Published" ||
+          String(currentExam.updatedAt) !== String(exam.updatedAt)
+        ) {
+          continue;
+        }
+
+        for (const doc of docs) {
+          try {
+            await Notification.create(doc);
+
+            if (doc.recipientRole === "student") {
+              summary.studentsNotified += 1;
+            }
+            if (doc.recipientRole === "parent") {
+              summary.parentsNotified += 1;
+            }
+            if (doc.recipientRole === "teacher") {
+              summary.teachersNotified += 1;
+            }
+          } catch (error) {
+            if (error?.code === 11000) {
+              summary.skippedDuplicates += 1;
+            } else {
+              summary.failed += 1;
+              console.error(
+                "Exam reminder insert error:",
+                sanitizeErrorMessage(error)
+              );
+            }
+          }
+        }
+      } catch (error) {
+        summary.failed += 1;
+        console.error(
+          "Individual exam reminder error:",
+          sanitizeErrorMessage(error)
+        );
+      }
+    }
+
+    console.log("\n===================================");
+    console.log("EXAM REMINDER SCHEDULER");
+    console.log("===================================");
+    console.log(
+      `Last Checked       : ${new Date().toLocaleString("en-IN", {
+        timeZone: "Asia/Kolkata",
+      })}`
+    );
+    console.log(`Exams Checked      : ${summary.checkedExams}`);
+    console.log(`Eligible Exams     : ${summary.eligibleExams}`);
+    console.log(`Students Notified  : ${summary.studentsNotified}`);
+    console.log(`Parents Notified   : ${summary.parentsNotified}`);
+    console.log(`Teachers Notified  : ${summary.teachersNotified}`);
+    console.log(`Skipped Duplicates : ${summary.skippedDuplicates}`);
+    console.log(`Failed             : ${summary.failed}`);
+    console.log(
+      `Status             : ${
+        summary.failed === 0 ? "SUCCESS" : "COMPLETED WITH ERRORS"
+      }`
+    );
+    console.log("===================================\n");
+
+    return summary;
+  } catch (error) {
+    summary.failed += 1;
+    console.error(
+      "Exam reminder dispatch error:",
+      sanitizeErrorMessage(error)
+    );
+    return summary;
+  } finally {
+    examReminderRunning = false;
+  }
+};
+
+let reminderIntervalHandle = null;
+
+const startExamReminderScheduler = (
+  intervalMs = EXAM_REMINDER_INTERVAL_MS
+) => {
+  if (reminderIntervalHandle) {
+    console.log("Exam reminder scheduler is already running.");
+    return reminderIntervalHandle;
+  }
+
+  if (process.env.EXAM_REMINDERS_ENABLED === "false") {
+    console.log("Exam reminder scheduler is disabled.");
+    return null;
+  }
+
+  const interval = Number(intervalMs);
+
+  if (
+    !Number.isFinite(interval) ||
+    interval < 1000 ||
+    interval > 2147483647
+  ) {
+    throw new Error("Invalid exam reminder scheduler interval.");
+  }
+
+  console.log("Exam reminder scheduler started successfully.");
+  console.log(`Exam reminder interval: ${interval / 60000} minutes`);
+
+  const runScheduler = () => {
+    dispatchDueExamReminders().catch((error) => {
+      console.error(
+        "Exam reminder scheduler error:",
+        sanitizeErrorMessage(error)
+      );
+    });
+  };
+
+  runScheduler();
+  reminderIntervalHandle = setInterval(runScheduler, interval);
+  return reminderIntervalHandle;
+};
+
+const stopExamReminderScheduler = () => {
+  if (reminderIntervalHandle) {
+    clearInterval(reminderIntervalHandle);
+    reminderIntervalHandle = null;
+    console.log("Exam reminder scheduler stopped.");
+  }
+};
+
+// ==========================================
+// ACADEMIC EVENT NOTIFICATIONS - PHASE 2
+// ==========================================
+
+const sendAcademicEventNotifications = async (
+  event,
+  adminId = null
+) => {
+  if (
+    !event?._id ||
+    !event.institutionCode ||
+    event.status !== "Published"
+  ) {
+    return;
+  }
+
+  try {
+    const query = {
+      institutionCode: exactRegex(event.institutionCode),
+      status: "Active",
+    };
+
+    for (const field of [
+      "course",
+      "academicYear",
+      "semester",
+      "section",
+    ]) {
+      if (event[field]) {
+        query[field] = exactRegex(event[field]);
+      }
+    }
+
+    if (!["All", "Students"].includes(event.targetAudience)) {
+      return;
+    }
+
+    const students = await Student.find(query)
+      .select("_id")
+      .lean();
+
+    const date = new Date(event.startDate).toLocaleDateString("en-IN", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      timeZone: "Asia/Kolkata",
+    });
+
+    for (const student of students) {
+      try {
+        await Notification.create({
+          recipient: student._id,
+          recipientModel: "Student",
+          recipientRole: "student",
+          sender: adminId,
+          senderModel: adminId ? "Admin" : "System",
+          title: `Academic Event: ${event.title}`,
+          message: `${event.category} - ${event.title} is scheduled on ${date}. Venue: ${event.venue}`,
+          type: "academic_event",
+          channel: "in_app",
+          deliveryStatus: "sent",
+          dedupeKey: `event:${event._id}:${student._id}`,
+          relatedEvent: event._id,
+          link: "/student/dashboard/academic-calendar",
+          institutionCode: event.institutionCode,
+          priority: event.category === "Holiday" ? "medium" : "low",
+        });
+      } catch (error) {
+        if (error?.code !== 11000) {
+          console.error(
+            "Academic event notification insert error:",
+            sanitizeErrorMessage(error)
+          );
+        }
+      }
+    }
+  } catch (error) {
+    console.error(
+      "Academic event notification error:",
+      sanitizeErrorMessage(error)
+    );
+  }
+};
+
+// ==========================================
+// LEAVE MANAGEMENT NOTIFICATIONS - PHASE 3
+// ==========================================
+
+const findEligibleTeachersForStudent = async (student) => {
+  if (!student?._id || !student.institutionCode) {
+    return [];
+  }
+
+  const TeacherAssignment = require("../models/TeacherAssignment");
+  const Subject = require("../models/Subject");
+  const Teacher = require("../models/Teacher");
+
+  const [assignments, subjects] = await Promise.all([
+    TeacherAssignment.find({
+      institutionCode: exactRegex(student.institutionCode),
+      course: exactRegex(student.course),
+      academicYear: exactRegex(student.academicYear),
+      semester: exactRegex(student.semester),
+      section: exactRegex(student.section),
+      status: "Active",
+    })
+      .select("teacher department subject")
+      .lean(),
+    Subject.find({
+      institutionCode: exactRegex(student.institutionCode),
+      course: exactRegex(student.course),
+      academicYear: exactRegex(student.academicYear),
+      semester: exactRegex(student.semester),
+      status: "Active",
+    })
+      .select("_id name subjectType")
+      .lean(),
+  ]);
+
+  if (!assignments.length) {
+    return [];
+  }
+
+  const selectedSubjectIds = new Set(
+    (student.selectedSubjects || []).map((id) => String(id?._id || id))
+  );
+
+  const eligibleTeacherIds = new Set();
+
+  for (const assignment of assignments) {
+    if (!assignment.teacher) continue;
+
+    const assignedSubject = subjects.find(
+      (subj) => normalizeLower(subj.name) === normalizeLower(assignment.subject)
+    );
+
+    let matches = false;
+    if (assignedSubject?.subjectType === "Elective") {
+      matches = selectedSubjectIds.has(String(assignedSubject._id));
+    } else if (assignedSubject && assignment.department) {
+      matches =
+        selectedSubjectIds.has(String(assignedSubject._id)) ||
+        normalizeLower(student.department) === normalizeLower(assignment.department);
+    } else if (assignedSubject) {
+      matches = selectedSubjectIds.has(String(assignedSubject._id));
+    } else if (assignment.department) {
+      matches =
+        normalizeLower(student.department) === normalizeLower(assignment.department);
+    } else {
+      matches = true;
+    }
+
+    if (matches) {
+      eligibleTeacherIds.add(String(assignment.teacher));
+    }
+  }
+
+  if (!eligibleTeacherIds.size) {
+    return [];
+  }
+
+  return Teacher.find({
+    _id: { $in: Array.from(eligibleTeacherIds) },
+    institutionCode: exactRegex(student.institutionCode),
+    status: "Active",
+  })
+    .select("_id teacherId firstName lastName email institutionCode")
+    .lean();
+};
+
+const formatLeaveDateRange = (leave) => {
+  const startLabel = formatDisplayDate(leave.startDateKey);
+  const endLabel = formatDisplayDate(leave.endDateKey);
+  return leave.startDateKey === leave.endDateKey
+    ? startLabel
+    : `${startLabel} to ${endLabel}`;
+};
+
+const buildLeaveDecisionEmailContent = ({
+  recipientName,
+  studentName,
+  studentId,
+  leave,
+  reviewerName,
+}) => {
+  const dateRange = formatLeaveDateRange(leave);
+  const isApproved = leave.status === "Approved";
+  const badgeBg = isApproved ? "#dcfce7" : "#fee2e2";
+  const badgeColor = isApproved ? "#166534" : "#b91c1c";
+  const statusUpper = String(leave.status || "").toUpperCase();
+
+  const emailSubject = `CampusConnect AI · Leave Request ${leave.status}: ${studentName} (${leave.leaveId})`;
+
+  const text = [
+    `Dear ${recipientName || "User"},`,
+    "",
+    `Your leave application (${leave.leaveId}) has been ${leave.status}.`,
+    `Student: ${studentName} (${studentId})`,
+    `Leave Type: ${leave.leaveType}`,
+    `Leave Dates: ${dateRange} (${leave.totalDays} day(s))`,
+    `Status: ${leave.status}`,
+    reviewerName ? `Reviewed By: ${reviewerName}` : null,
+    leave.teacherRemarks ? `Reviewer Remarks: ${leave.teacherRemarks}` : null,
+    "",
+    `Please log in to CampusConnect AI for full leave details.`,
+  ]
+    .filter((line) => line !== null)
+    .join("\n");
+
+  const html = `
+    <!DOCTYPE html>
+    <html lang="en">
+      <body style="margin:0;padding:0;background-color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#0f172a;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:24px 12px;">
+          <tr>
+            <td align="center">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0;">
+                <tr>
+                  <td style="background:linear-gradient(135deg,#1e3a8a,#2563eb);padding:22px 28px;color:#ffffff;">
+                    <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;opacity:0.88;font-weight:600;">CampusConnect AI</div>
+                    <h1 style="margin:6px 0 0;font-size:20px;font-weight:700;">Leave Application ${escapeHtml(leave.status)}</h1>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:26px 28px;">
+                    <p style="margin:0 0 14px;font-size:15px;">Dear <strong>${escapeHtml(recipientName || "User")}</strong>,</p>
+                    <p style="margin:0 0 18px;font-size:14px;color:#334155;">
+                      Leave request <strong>${escapeHtml(leave.leaveId)}</strong> has been marked as
+                      <span style="display:inline-block;padding:2px 8px;border-radius:999px;background:${badgeBg};color:${badgeColor};font-weight:700;font-size:12px;">${escapeHtml(statusUpper)}</span>.
+                    </p>
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px 18px;margin-bottom:20px;">
+                      <tr><td style="padding:6px 0;font-size:13px;color:#64748b;width:140px;">Student</td><td style="padding:6px 0;font-size:13px;font-weight:600;">${escapeHtml(studentName)} (${escapeHtml(studentId)})</td></tr>
+                      <tr><td style="padding:6px 0;font-size:13px;color:#64748b;">Leave Type</td><td style="padding:6px 0;font-size:13px;font-weight:600;">${escapeHtml(leave.leaveType)}</td></tr>
+                      <tr><td style="padding:6px 0;font-size:13px;color:#64748b;">Leave Dates</td><td style="padding:6px 0;font-size:13px;font-weight:600;">${escapeHtml(dateRange)} (${escapeHtml(leave.totalDays)} day(s))</td></tr>
+                      <tr><td style="padding:6px 0;font-size:13px;color:#64748b;">Reviewed By</td><td style="padding:6px 0;font-size:13px;font-weight:600;">${escapeHtml(reviewerName || "Faculty")}</td></tr>
+                      ${
+                        leave.teacherRemarks
+                          ? `<tr><td style="padding:6px 0;font-size:13px;color:#64748b;">Remarks</td><td style="padding:6px 0;font-size:13px;">${escapeHtml(leave.teacherRemarks)}</td></tr>`
+                          : ""
+                      }
+                    </table>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      </body>
+    </html>
+  `;
+
+  return { emailSubject, text, html };
+};
+
+const sendLeaveSubmittedNotifications = async ({
+  leave,
+  student,
+  appliedByRole = "student",
+  parent = null,
+} = {}) => {
+  const summary = {
+    teachersNotified: 0,
+    skippedDuplicates: 0,
+    failed: 0,
+  };
+
+  if (!leave?._id || !student?._id) {
+    return summary;
+  }
+
+  try {
+    const eligibleTeachers = await findEligibleTeachersForStudent(student);
+    if (!eligibleTeachers.length) {
+      return summary;
+    }
+
+    const studentName = `${student.firstName || ""} ${student.lastName || ""}`.trim();
+    const dateRange = formatLeaveDateRange(leave);
+    const applicantNote =
+      appliedByRole === "parent" && parent
+        ? ` (submitted by parent ${`${parent.firstName || ""} ${parent.lastName || ""}`.trim()})`
+        : "";
+
+    const senderId =
+      appliedByRole === "parent" && parent?._id ? parent._id : student._id;
+    const senderModel =
+      appliedByRole === "parent" && parent?._id ? "Parent" : "Student";
+
+    for (const teacher of eligibleTeachers) {
+      const dedupeKey = `leave_submitted:${leave._id}:Teacher:${teacher._id}:in_app`;
+      try {
+        await Notification.create({
+          recipient: teacher._id,
+          recipientModel: "Teacher",
+          recipientRole: "teacher",
+          sender: senderId,
+          senderModel,
+          title: `New Leave Request (${leave.leaveType})`,
+          message: `${studentName} (${student.studentId})${applicantNote} requested ${leave.leaveType} leave for ${dateRange} (${leave.totalDays} day(s)). Reason: ${leave.reason}`,
+          type: "leave",
+          channel: "in_app",
+          deliveryStatus: "sent",
+          dedupeKey,
+          relatedStudent: student._id,
+          relatedLeave: leave._id,
+          link: "/teacher/dashboard/leave-requests",
+          institutionCode: leave.institutionCode,
+          priority: leave.leaveType === "Family Emergency" ? "high" : "medium",
+          deliveryMeta: {
+            course: leave.course,
+            section: leave.section,
+            sentAt: new Date(),
+          },
+        });
+        summary.teachersNotified += 1;
+      } catch (err) {
+        if (err?.code === 11000) {
+          summary.skippedDuplicates += 1;
+        } else {
+          summary.failed += 1;
+          console.error(
+            "Leave submitted notification error:",
+            sanitizeErrorMessage(err)
+          );
+        }
+      }
+    }
+  } catch (error) {
+    console.error(
+      "Leave submitted notification dispatch error:",
+      sanitizeErrorMessage(error)
+    );
+  }
+
+  return summary;
+};
+
+const sendLeaveDecisionNotifications = async ({
+  leave,
+  student,
+  teacher,
+} = {}) => {
+  const summary = {
+    studentNotified: false,
+    parentsInApp: 0,
+    parentsEmail: 0,
+    parentsSms: 0,
+    skippedDuplicates: 0,
+    skippedPreferences: 0,
+    failed: 0,
+  };
+
+  if (
+    !leave?._id ||
+    !student?._id ||
+    !["Approved", "Rejected"].includes(leave.status)
+  ) {
+    return summary;
+  }
+
+  try {
+    const studentName = `${student.firstName || ""} ${student.lastName || ""}`.trim();
+    const reviewerName =
+      `${teacher?.firstName || ""} ${teacher?.lastName || ""}`.trim() ||
+      leave.reviewedByName ||
+      "Faculty";
+    const dateRange = formatLeaveDateRange(leave);
+    const remarksText = leave.teacherRemarks
+      ? ` Remarks: ${leave.teacherRemarks}`
+      : "";
+
+    const title = `Leave Request ${leave.status}`;
+    const message = `Leave request ${leave.leaveId} (${leave.leaveType}) for ${dateRange} (${leave.totalDays} day(s)) was ${leave.status} by ${reviewerName}.${remarksText}`;
+
+    // 1. In-app notification for Student
+    try {
+      await Notification.create({
+        recipient: student._id,
+        recipientModel: "Student",
+        recipientRole: "student",
+        sender: teacher?._id || null,
+        senderModel: teacher?._id ? "Teacher" : "System",
+        title,
+        message,
+        type: "leave",
+        channel: "in_app",
+        deliveryStatus: "sent",
+        dedupeKey: `leave_decision:${leave._id}:${leave.status}:Student:${student._id}:in_app`,
+        relatedStudent: student._id,
+        relatedLeave: leave._id,
+        link: "/student/dashboard/leave-management",
+        institutionCode: leave.institutionCode,
+        priority: "high",
+        deliveryMeta: {
+          remarks: leave.teacherRemarks || "",
+          sentAt: new Date(),
+        },
+      });
+      summary.studentNotified = true;
+    } catch (err) {
+      if (err?.code === 11000) summary.skippedDuplicates += 1;
+      else {
+        summary.failed += 1;
+        console.error(
+          "Leave student notification error:",
+          sanitizeErrorMessage(err)
+        );
+      }
+    }
+
+    // 2. Notify active linked Parents respecting notificationPreferences
+    const parents = await Parent.find({
+      student: student._id,
+      institutionCode: exactRegex(leave.institutionCode),
+      status: "Active",
+    })
+      .select("firstName lastName email mobile notificationPreferences")
+      .lean();
+
+    const fromEmail =
+      process.env.SMTP_USER ||
+      process.env.EMAIL_USER ||
+      "no-reply@campusconnect.ai";
+
+    for (const parent of parents) {
+      const parentName =
+        `${parent.firstName || ""} ${parent.lastName || ""}`.trim() || "Parent";
+      const prefs = parent.notificationPreferences || {};
+
+      // 2a. Parent In-App
+      if (prefs.inApp !== false) {
+        try {
+          await Notification.create({
+            recipient: parent._id,
+            recipientModel: "Parent",
+            recipientRole: "parent",
+            sender: teacher?._id || null,
+            senderModel: teacher?._id ? "Teacher" : "System",
+            title: `Child ${title}`,
+            message: `${studentName}'s leave (${leave.leaveType}) for ${dateRange} was ${leave.status} by ${reviewerName}.${remarksText}`,
+            type: "leave",
+            channel: "in_app",
+            deliveryStatus: "sent",
+            dedupeKey: `leave_decision:${leave._id}:${leave.status}:Parent:${parent._id}:in_app`,
+            relatedStudent: student._id,
+            relatedLeave: leave._id,
+            link: "/parent/dashboard/leave-management",
+            institutionCode: leave.institutionCode,
+            priority: "high",
+            deliveryMeta: {
+              remarks: leave.teacherRemarks || "",
+              sentAt: new Date(),
+            },
+          });
+          summary.parentsInApp += 1;
+        } catch (err) {
+          if (err?.code === 11000) summary.skippedDuplicates += 1;
+          else summary.failed += 1;
+        }
+      } else {
+        summary.skippedPreferences += 1;
+      }
+
+      // 2b. Parent Email
+      const emailDedupeKey = `leave_decision:${leave._id}:${leave.status}:Parent:${parent._id}:email`;
+      if (
+        prefs.email !== false &&
+        process.env.EMAIL_ENABLED !== "false" &&
+        parent.email
+      ) {
+        const transporter = getMailTransporter();
+        if (transporter) {
+          try {
+            const reserved = await Notification.create({
+              recipient: parent._id,
+              recipientModel: "Parent",
+              recipientRole: "parent",
+              sender: teacher?._id || null,
+              senderModel: teacher?._id ? "Teacher" : "System",
+              title: `Child ${title}`,
+              message,
+              type: "leave",
+              channel: "email",
+              deliveryStatus: "pending",
+              dedupeKey: emailDedupeKey,
+              relatedStudent: student._id,
+              relatedLeave: leave._id,
+              institutionCode: leave.institutionCode,
+              priority: "high",
+            });
+
+            try {
+              const { emailSubject, text, html } = buildLeaveDecisionEmailContent({
+                recipientName: parentName,
+                studentName,
+                studentId: student.studentId,
+                leave,
+                reviewerName,
+              });
+
+              await transporter.sendMail({
+                from: `"CampusConnect AI" <${fromEmail}>`,
+                to: parent.email,
+                subject: emailSubject,
+                text,
+                html,
+              });
+
+              await updateDeliveryRecord(reserved._id, {
+                deliveryStatus: "sent",
+                "deliveryMeta.attempts": 1,
+                "deliveryMeta.sentAt": new Date(),
+              });
+              summary.parentsEmail += 1;
+            } catch (sendErr) {
+              await updateDeliveryRecord(reserved._id, {
+                deliveryStatus: "failed",
+                "deliveryMeta.attempts": 1,
+                "deliveryMeta.errorReason": sanitizeErrorMessage(sendErr),
+              });
+              summary.failed += 1;
+            }
+          } catch (err) {
+            if (err?.code === 11000) summary.skippedDuplicates += 1;
+            else summary.failed += 1;
+          }
+        }
+      } else if (prefs.email === false) {
+        summary.skippedPreferences += 1;
+      }
+
+      // 2c. Parent SMS
+      const smsDedupeKey = `leave_decision:${leave._id}:${leave.status}:Parent:${parent._id}:sms`;
+      if (
+        prefs.sms !== false &&
+        process.env.SMS_ENABLED !== "false" &&
+        parent.mobile
+      ) {
+        try {
+          const smsMessage = `CampusConnect AI: Leave (${leave.leaveId}) for ${studentName} (${dateRange}) is ${leave.status} by ${reviewerName}.${remarksText}`;
+          const reserved = await Notification.create({
+            recipient: parent._id,
+            recipientModel: "Parent",
+            recipientRole: "parent",
+            sender: teacher?._id || null,
+            senderModel: teacher?._id ? "Teacher" : "System",
+            title: `Child ${title}`,
+            message: smsMessage,
+            type: "leave",
+            channel: "sms",
+            deliveryStatus: "pending",
+            dedupeKey: smsDedupeKey,
+            relatedStudent: student._id,
+            relatedLeave: leave._id,
+            institutionCode: leave.institutionCode,
+            priority: "high",
+          });
+
+          try {
+            const outcome = await sendSmsAlert({
+              toMobile: parent.mobile,
+              message: smsMessage,
+              smsEnabled: true,
+              studentName,
+              subject: `${leave.leaveType} Leave`,
+              date: leave.startDateKey,
+            });
+
+            if (outcome.status === "skipped") {
+              await updateDeliveryRecord(reserved._id, {
+                deliveryStatus: "skipped",
+                "deliveryMeta.skippedReason": outcome.reason || "Skipped",
+              });
+            } else {
+              await updateDeliveryRecord(reserved._id, {
+                deliveryStatus: outcome.status || "accepted",
+                "deliveryMeta.provider": outcome.provider || "sms",
+                "deliveryMeta.providerMessageId": outcome.providerMessageId || "",
+                "deliveryMeta.providerStatus": outcome.providerStatus || "queued",
+                "deliveryMeta.attempts": 1,
+                "deliveryMeta.acceptedAt": new Date(),
+              });
+              summary.parentsSms += 1;
+            }
+          } catch (smsErr) {
+            await updateDeliveryRecord(reserved._id, {
+              deliveryStatus: "failed",
+              "deliveryMeta.attempts": 1,
+              "deliveryMeta.errorReason": sanitizeErrorMessage(smsErr),
+            });
+            summary.failed += 1;
+          }
+        } catch (err) {
+          if (err?.code === 11000) summary.skippedDuplicates += 1;
+          else summary.failed += 1;
+        }
+      } else if (prefs.sms === false) {
+        summary.skippedPreferences += 1;
+      }
+    }
+  } catch (error) {
+    console.error(
+      "Leave decision notification dispatch error:",
+      sanitizeErrorMessage(error)
+    );
+  }
+
+  return summary;
+};
+
+// Existing notification service object
 const notificationService = {
   createNotification: async (notificationData) => {
     try {
@@ -2001,6 +3226,21 @@ const notificationService = {
   syncSmsDeliveryStatus,
   processTextbeeStatusWebhook,
   processPlivoStatusWebhook,
+
+  // Phase 2 - Academic Calendar & Exams
+  sendExamScheduleNotifications,
+  sendAcademicEventNotifications,
+
+  // Automatic Examination Reminders
+  getExamStartDateTime,
+  dispatchDueExamReminders,
+  startExamReminderScheduler,
+  stopExamReminderScheduler,
+
+  // Phase 3 - Leave Management Notifications
+  findEligibleTeachersForStudent,
+  sendLeaveSubmittedNotifications,
+  sendLeaveDecisionNotifications,
 };
 
 module.exports = notificationService;

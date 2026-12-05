@@ -4,14 +4,14 @@ import axios from "axios";
 import API from "../config/api";
 import "./Messaging.css";
 
-function Messaging({ userRole, selectedContact, onClose }) {
+function Messaging({ userRole, selectedContact: initialSelectedContact, onClose }) {
   const [contacts, setContacts] = useState([]);
   const [messages, setMessages] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [newMessage, setNewMessage] = useState("");
   const [showContacts, setShowContacts] = useState(true);
-  const [selectedContactId, setSelectedContactId] = useState(selectedContact?._id || null);
+  const [selectedContactId, setSelectedContactId] = useState(initialSelectedContact?._id || null);
   const [sending, setSending] = useState(false);
   const messagesEndRef = useRef(null);
 

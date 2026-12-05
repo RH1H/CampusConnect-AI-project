@@ -1,9 +1,12 @@
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Bell,
   CalendarCheck,
+  CalendarRange,
   Clock,
+  FileCheck,
   FileText,
   LayoutDashboard,
   MessageSquare,
@@ -30,8 +33,10 @@ import {
 
 const ROUTE_TITLES = [
   { path: "/parent/dashboard/attendance", title: "Child Attendance" },
+  { path: "/parent/dashboard/leave-management", title: "Leave Management" },
   { path: "/parent/dashboard/reports", title: "Academic Reports" },
   { path: "/parent/dashboard/ai-progress", title: "AI Progress" },
+  { path: "/parent/dashboard/academic-calendar", title: "Academic Calendar" },
   { path: "/parent/dashboard/messages", title: "Messages" },
   { path: "/parent/dashboard/notifications", title: "Notifications" },
   { path: "/parent/dashboard/meetings", title: "Meetings" },
@@ -177,9 +182,19 @@ function ParentDashboard() {
         icon: CalendarCheck,
       },
       {
+        label: "Leave Management",
+        to: "/parent/dashboard/leave-management",
+        icon: FileCheck,
+      },
+      {
         label: "Academic Reports",
         to: "/parent/dashboard/reports",
         icon: FileText,
+      },
+      {
+        label: "Academic Calendar",
+        to: "/parent/dashboard/academic-calendar",
+        icon: CalendarRange,
       },
       {
         label: "AI Progress",

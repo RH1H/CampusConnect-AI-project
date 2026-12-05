@@ -1,3 +1,4 @@
+
 const mongoose = require("mongoose");
 
 const Attendance = require("../models/Attendance");
@@ -5,6 +6,7 @@ const TeacherAssignment = require("../models/TeacherAssignment");
 const Student = require("../models/Student");
 const Subject = require("../models/Subject");
 const Parent = require("../models/Parent");
+const LeaveRequest = require("../models/LeaveRequest");
 const { sendAbsenceNotifications } = require("../services/notificationService");
 
 // Normalize values for case-insensitive comparison.
@@ -32,6 +34,42 @@ const isValidDate = (value) => {
     !Number.isNaN(date.getTime()) &&
     date.toISOString().slice(0, 10) === value
   );
+};
+
+// Fetch active Approved leaves covering a specific YYYY-MM-DD date for a set of student ObjectIds.
+const getApprovedLeavesMapForDate = async (
+  studentIds,
+  institutionCode,
+  date
+) => {
+  if (!Array.isArray(studentIds) || studentIds.length === 0 || !isValidDate(date)) {
+    return {};
+  }
+
+  const leaves = await LeaveRequest.find({
+    student: { $in: studentIds },
+    institutionCode: exactRegex(institutionCode),
+    status: "Approved",
+    startDateKey: { $lte: date },
+    endDateKey: { $gte: date },
+  })
+    .select("student leaveId leaveType startDateKey endDateKey totalDays reason reviewedByName")
+    .lean();
+
+  const map = {};
+  for (const leave of leaves) {
+    map[String(leave.student)] = {
+      _id: leave._id,
+      leaveId: leave.leaveId,
+      leaveType: leave.leaveType,
+      startDateKey: leave.startDateKey,
+      endDateKey: leave.endDateKey,
+      totalDays: leave.totalDays,
+      reason: leave.reason,
+      reviewedByName: leave.reviewedByName || "",
+    };
+  }
+  return map;
 };
 
 // Get assignment and verify that it belongs to the logged-in teacher.
@@ -161,7 +199,7 @@ const getLoggedInStudent = async (user) => {
   return null;
 };
 
-// GET /api/attendance/assignment/:assignmentId/students
+// GET /api/attendance/assignment/:assignmentId/students?date=YYYY-MM-DD (optional date)
 const getAssignmentStudents = async (req, res) => {
   try {
     const assignment = await getTeacherAssignment(
@@ -177,11 +215,22 @@ const getAssignmentStudents = async (req, res) => {
     }
 
     const students = await getEligibleStudents(assignment);
+    const { date } = req.query;
+
+    const approvedLeaves =
+      date && isValidDate(date)
+        ? await getApprovedLeavesMapForDate(
+            students.map((s) => s._id),
+            assignment.institutionCode,
+            date
+          )
+        : {};
 
     return res.status(200).json({
       success: true,
       totalStudents: students.length,
       students,
+      approvedLeaves,
     });
   } catch (error) {
     console.error("Get attendance students error:", error?.code || "FETCH_ERROR");
@@ -218,18 +267,25 @@ const getAttendance = async (req, res) => {
     }
 
     const eligibleStudents = await getEligibleStudents(assignment);
-
+    const eligibleStudentIds = eligibleStudents.map((student) => student._id);
     const eligibleIds = new Set(
-      eligibleStudents.map((student) => student._id.toString())
+      eligibleStudentIds.map((id) => id.toString())
     );
 
-    const attendance = await Attendance.findOne({
-      assignment: assignment._id,
-      date,
-    }).populate(
-      "records.student",
-      "studentId firstName lastName"
-    );
+    const [attendance, approvedLeaves] = await Promise.all([
+      Attendance.findOne({
+        assignment: assignment._id,
+        date,
+      }).populate(
+        "records.student",
+        "studentId firstName lastName"
+      ),
+      getApprovedLeavesMapForDate(
+        eligibleStudentIds,
+        assignment.institutionCode,
+        date
+      ),
+    ]);
 
     const validRecords = (attendance?.records || []).filter(
       (record) =>
@@ -246,6 +302,7 @@ const getAttendance = async (req, res) => {
     return res.status(200).json({
       success: true,
       records,
+      approvedLeaves,
       isLocked: Boolean(attendance),
       message: attendance
         ? "Attendance has already been submitted and is locked."
@@ -393,6 +450,7 @@ const saveAttendance = async (req, res) => {
       smsSent: 0,
       skipped: 0,
       skippedDuplicates: 0,
+      suppressedApprovedLeave: 0,
       failed: 0,
       results: [],
     };
@@ -414,58 +472,89 @@ const saveAttendance = async (req, res) => {
           (record) => record.student
         );
 
-        // Verified and active parents belonging to the same institution
-        const linkedParents = await Parent.find({
-          student: { $in: absentStudentIds },
-          institutionCode: exactRegex(assignment.institutionCode),
-          status: "Active",
-        })
-          .select(
-            "firstName lastName email mobile student notificationPreferences"
-          )
-          .lean();
+        // Institution policy: prevent incorrect absence alerts for approved leave (enabled by default unless disabled by policy)
+        const suppressOnApprovedLeave =
+          process.env.SUPPRESS_ABSENCE_ALERTS_ON_APPROVED_LEAVE !== "false";
 
-        const alerts = [];
+        const approvedLeavesMap = suppressOnApprovedLeave
+          ? await getApprovedLeavesMapForDate(
+              absentStudentIds,
+              assignment.institutionCode,
+              date
+            )
+          : {};
 
-        for (const absentRecord of absentRecords) {
-          const studentObj = studentMap.get(String(absentRecord.student));
-          if (!studentObj) continue;
-
-          const studentParents = linkedParents.filter(
-            (parent) =>
-              parent.student &&
-              parent.student.toString() === String(absentRecord.student)
-          );
-
-          for (const parent of studentParents) {
-            alerts.push({
-              attendanceId: attendance._id,
-              assignmentId: assignment._id,
-              parentId: parent._id,
-              studentObjectId: studentObj._id,
-              toEmail: parent.email,
-              toMobile: parent.mobile,
-              emailEnabled: parent.notificationPreferences?.email !== false,
-              smsEnabled: parent.notificationPreferences?.sms !== false,
-              inAppEnabled: parent.notificationPreferences?.inApp !== false,
-              parentName:
-                `${parent.firstName || ""} ${parent.lastName || ""}`.trim() ||
-                "Parent",
-              studentName: `${studentObj.firstName || ""} ${studentObj.lastName || ""}`.trim(),
-              studentId: studentObj.studentId,
-              institutionCode: assignment.institutionCode,
-              institutionName: studentObj.collegeName || "",
-              subject: assignment.subject,
-              course: assignment.course,
-              section: assignment.section,
-              date,
-              remarks: absentRecord.remarks,
-            });
+        const unexcusedAbsentRecords = absentRecords.filter((record) => {
+          if (approvedLeavesMap[String(record.student)]) {
+            notificationSummary.suppressedApprovedLeave += 1;
+            return false;
           }
-        }
+          return true;
+        });
 
-        if (alerts.length > 0) {
-          notificationSummary = await sendAbsenceNotifications(alerts);
+        const unexcusedAbsentStudentIds = unexcusedAbsentRecords.map(
+          (record) => record.student
+        );
+
+        if (unexcusedAbsentStudentIds.length > 0) {
+          // Verified and active parents belonging to the same institution
+          const linkedParents = await Parent.find({
+            student: { $in: unexcusedAbsentStudentIds },
+            institutionCode: exactRegex(assignment.institutionCode),
+            status: "Active",
+          })
+            .select(
+              "firstName lastName email mobile student notificationPreferences"
+            )
+            .lean();
+
+          const alerts = [];
+
+          for (const absentRecord of unexcusedAbsentRecords) {
+            const studentObj = studentMap.get(String(absentRecord.student));
+            if (!studentObj) continue;
+
+            const studentParents = linkedParents.filter(
+              (parent) =>
+                parent.student &&
+                parent.student.toString() === String(absentRecord.student)
+            );
+
+            for (const parent of studentParents) {
+              alerts.push({
+                attendanceId: attendance._id,
+                assignmentId: assignment._id,
+                parentId: parent._id,
+                studentObjectId: studentObj._id,
+                toEmail: parent.email,
+                toMobile: parent.mobile,
+                emailEnabled: parent.notificationPreferences?.email !== false,
+                smsEnabled: parent.notificationPreferences?.sms !== false,
+                inAppEnabled: parent.notificationPreferences?.inApp !== false,
+                parentName:
+                  `${parent.firstName || ""} ${parent.lastName || ""}`.trim() ||
+                  "Parent",
+                studentName: `${studentObj.firstName || ""} ${studentObj.lastName || ""}`.trim(),
+                studentId: studentObj.studentId,
+                institutionCode: assignment.institutionCode,
+                institutionName: studentObj.collegeName || "",
+                subject: assignment.subject,
+                course: assignment.course,
+                section: assignment.section,
+                date,
+                remarks: absentRecord.remarks,
+              });
+            }
+          }
+
+          if (alerts.length > 0) {
+            const dispatchResult = await sendAbsenceNotifications(alerts);
+            notificationSummary = {
+              ...dispatchResult,
+              suppressedApprovedLeave:
+                notificationSummary.suppressedApprovedLeave,
+            };
+          }
         }
       } catch (notifyErr) {
         console.error(

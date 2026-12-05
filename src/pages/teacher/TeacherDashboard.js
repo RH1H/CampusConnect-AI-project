@@ -1,11 +1,15 @@
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   BarChart3,
   BookOpen,
   CalendarDays,
+  CalendarRange,
   ClipboardCheck,
+  FileCheck,
   FileText,
+  FolderOpen,
   GraduationCap,
   LayoutDashboard,
   Megaphone,
@@ -17,7 +21,6 @@ import {
 
 import DashboardLayout from "../../components/layout/DashboardLayout";
 import { ErrorState, LoadingState } from "../../components/ui/StateViews";
-import { FolderOpen } from "lucide-react";
 import teacherService, {
   clearTeacherSession,
   extractArray,
@@ -40,11 +43,10 @@ const ROUTE_TITLES = [
   { path: "/teacher/dashboard/classes", title: "My Classes" },
   { path: "/teacher/dashboard/students", title: "Students" },
   { path: "/teacher/dashboard/attendance", title: "Attendance" },
+  { path: "/teacher/dashboard/leave-requests", title: "Leave Requests" },
   { path: "/teacher/dashboard/assignments", title: "Assignments" },
-  {
-  path: "/teacher/dashboard/study-materials",
-  title: "Study Materials",
-  },
+  { path: "/teacher/dashboard/study-materials", title: "Study Materials" },
+  { path: "/teacher/dashboard/academic-calendar", title: "Academic Calendar" },
   { path: "/teacher/dashboard/timetable", title: "Timetable" },
   { path: "/teacher/dashboard/announcements", title: "Announcements" },
   { path: "/teacher/dashboard/reports", title: "Reports" },
@@ -233,6 +235,11 @@ function TeacherDashboard() {
         icon: ClipboardCheck,
       },
       {
+        label: "Leave Requests",
+        to: "/teacher/dashboard/leave-requests",
+        icon: FileCheck,
+      },
+      {
         label: "Assignments",
         to: "/teacher/dashboard/assignments",
         icon: FileText,
@@ -242,9 +249,14 @@ function TeacherDashboard() {
             : undefined,
       },
       {
-      label: "Study Materials",
-      to: "/teacher/dashboard/study-materials",
-      icon: FolderOpen,
+        label: "Study Materials",
+        to: "/teacher/dashboard/study-materials",
+        icon: FolderOpen,
+      },
+      {
+        label: "Academic Calendar",
+        to: "/teacher/dashboard/academic-calendar",
+        icon: CalendarRange,
       },
       {
         label: "Timetable",

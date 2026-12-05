@@ -1,5 +1,9 @@
 const mongoose = require("mongoose");
 
+// ==========================================
+// DELIVERY METADATA SCHEMA
+// ==========================================
+
 const deliveryMetaSchema = new mongoose.Schema(
   {
     attendanceDate: {
@@ -79,8 +83,16 @@ const deliveryMetaSchema = new mongoose.Schema(
   { _id: false }
 );
 
+// ==========================================
+// NOTIFICATION SCHEMA
+// ==========================================
+
 const notificationSchema = new mongoose.Schema(
   {
+    // ======================================
+    // RECIPIENT DETAILS
+    // ======================================
+
     recipient: {
       type: mongoose.Schema.Types.ObjectId,
       refPath: "recipientModel",
@@ -96,6 +108,11 @@ const notificationSchema = new mongoose.Schema(
       enum: ["student", "parent", "teacher", "admin"],
       required: true,
     },
+
+    // ======================================
+    // SENDER DETAILS
+    // ======================================
+
     sender: {
       type: mongoose.Schema.Types.ObjectId,
       refPath: "senderModel",
@@ -103,9 +120,14 @@ const notificationSchema = new mongoose.Schema(
     },
     senderModel: {
       type: String,
-      enum: ["Teacher", "Parent", "System", "Admin"],
+      enum: ["Teacher", "Parent", "Student", "System", "Admin"],
       default: null,
     },
+
+    // ======================================
+    // NOTIFICATION CONTENT
+    // ======================================
+
     title: {
       type: String,
       required: true,
@@ -127,9 +149,17 @@ const notificationSchema = new mongoose.Schema(
         "system",
         "announcement",
         "study_material",
+        "exam",
+        "academic_event",
+        "leave",
       ],
       required: true,
     },
+
+    // ======================================
+    // NOTIFICATION CHANNEL AND DELIVERY
+    // ======================================
+
     channel: {
       type: String,
       enum: ["in_app", "email", "sms"],
@@ -137,18 +167,36 @@ const notificationSchema = new mongoose.Schema(
     },
     deliveryStatus: {
       type: String,
-      enum: ["pending", "accepted", "sent", "delivered", "failed", "skipped"],
+      enum: [
+        "pending",
+        "accepted",
+        "sent",
+        "delivered",
+        "failed",
+        "skipped",
+      ],
       default: "sent",
     },
     dedupeKey: {
       type: String,
       trim: true,
       default: null,
+      set: (value) => {
+        if (value === null || value === undefined) {
+          return null;
+        }
+        return value.trim() || null;
+      },
     },
     deliveryMeta: {
       type: deliveryMetaSchema,
       default: () => ({}),
     },
+
+    // ======================================
+    // RELATED DOCUMENT REFERENCES
+    // ======================================
+
     relatedStudent: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Student",
@@ -179,6 +227,32 @@ const notificationSchema = new mongoose.Schema(
       ref: "ImprovementPlan",
       default: null,
     },
+
+    // Examination reference (Phase 2)
+    relatedExam: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "ExamSchedule",
+      default: null,
+    },
+
+    // Academic event reference (Phase 2)
+    relatedEvent: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "AcademicEvent",
+      default: null,
+    },
+
+    // Leave request reference (Phase 3)
+    relatedLeave: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "LeaveRequest",
+      default: null,
+    },
+
+    // ======================================
+    // NAVIGATION AND READ STATUS
+    // ======================================
+
     link: {
       type: String,
       trim: true,
@@ -192,6 +266,11 @@ const notificationSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+
+    // ======================================
+    // INSTITUTION AND PRIORITY
+    // ======================================
+
     institutionCode: {
       type: String,
       trim: true,
@@ -209,18 +288,67 @@ const notificationSchema = new mongoose.Schema(
   }
 );
 
-notificationSchema.index({ recipient: 1, isRead: 1, createdAt: -1 });
-notificationSchema.index({ recipient: 1, type: 1 });
-notificationSchema.index({ relatedStudent: 1, createdAt: -1 });
-notificationSchema.index({ relatedStudyMaterial: 1 });
-notificationSchema.index({ deliveryStatus: 1, channel: 1, type: 1 });
-notificationSchema.index({ "deliveryMeta.providerMessageId": 1 });
+// ==========================================
+// DATABASE INDEXES
+// ==========================================
+
+notificationSchema.index({
+  recipient: 1,
+  isRead: 1,
+  createdAt: -1,
+});
+
+notificationSchema.index({
+  recipient: 1,
+  type: 1,
+});
+
+notificationSchema.index({
+  relatedStudent: 1,
+  createdAt: -1,
+});
+
+notificationSchema.index({
+  relatedStudyMaterial: 1,
+});
+
+notificationSchema.index({
+  relatedExam: 1,
+});
+
+notificationSchema.index({
+  relatedEvent: 1,
+});
+
+notificationSchema.index({
+  relatedLeave: 1,
+});
+
+notificationSchema.index({
+  deliveryStatus: 1,
+  channel: 1,
+  type: 1,
+});
+
+notificationSchema.index({
+  "deliveryMeta.providerMessageId": 1,
+});
+
+// Prevent duplicate notifications
 notificationSchema.index(
   { dedupeKey: 1 },
   {
     unique: true,
-    partialFilterExpression: { dedupeKey: { $type: "string" } },
+    partialFilterExpression: {
+      dedupeKey: { $type: "string" },
+    },
   }
 );
 
-module.exports = mongoose.model("Notification", notificationSchema);
+// ==========================================
+// EXPORT MODEL
+// ==========================================
+
+module.exports =
+  mongoose.models.Notification ||
+  mongoose.model("Notification", notificationSchema);

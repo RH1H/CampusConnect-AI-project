@@ -6,6 +6,8 @@ import API from "../../config/api";
 
 import AdminSubjects from "./AdminSubjects";
 import AdminSupportQueries from "./AdminSupportQueries";
+import AdminAcademicCalendar from "./AdminAcademicCalendar";
+import AdminLeaveManagement from "./AdminLeaveManagement";
 
 import {
   LayoutDashboard,
@@ -14,6 +16,7 @@ import {
   UserRound,
   Building2,
   ClipboardList,
+  FileCheck,
   BookOpen,
   Bell,
   Settings,
@@ -29,6 +32,7 @@ import {
   RefreshCw,
   AlertCircle,
   LifeBuoy,
+  CalendarDays,
 } from "lucide-react";
 
 import "./AdminDashboard.css";
@@ -130,8 +134,13 @@ function AdminDashboard() {
     { name: "Parents", icon: UserRound },
     { name: "Institutions", icon: Building2 },
     { name: "Attendance", icon: ClipboardList },
+    {name: "Leave Management", icon: FileCheck },
     { name: "Academics", icon: BookOpen },
     { name: "Subjects", icon: BookOpen },
+
+    // New menu item for Academic Calendar
+    { name: "Calendar & Exams", icon: CalendarDays },
+
     { name: "Support Queries", icon: LifeBuoy },
     { name: "Notifications", icon: Bell },
     { name: "Settings", icon: Settings },
@@ -3132,6 +3141,12 @@ function AdminDashboard() {
               {/* ATTENDANCE PAGE */}
               {activeMenu === "Attendance" && renderAttendancePage()}
 
+              {/* LEAVE MANAGEMENT PAGE */}
+              {activeMenu === "Leave Management" && (
+                <AdminLeaveManagement />
+              )}
+
+              
               {/* ACADEMICS PAGE */}
               {activeMenu === "Academics" &&
                 renderAcademicsPage()}
@@ -3139,6 +3154,11 @@ function AdminDashboard() {
               {/* SUBJECTS PAGE */}
               {activeMenu === "Subjects" && (
                 <AdminSubjects />
+              )}
+
+              {/* ACADEMIC CALENDAR PAGE */}
+              {activeMenu === "Calendar & Exams" && (
+                <AdminAcademicCalendar />
               )}
 
               {/* SUPPORT QUERIES PAGE */}
