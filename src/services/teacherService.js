@@ -53,7 +53,7 @@ export const extractArray = (data, key) => {
 
 const extractFilenameFromDisposition = (
   disposition,
-  fallback = "study-material"
+  fallback = "attachment"
 ) => {
   if (!disposition || typeof disposition !== "string") return fallback;
   const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
@@ -148,10 +148,14 @@ const teacherService = {
     return res.data;
   },
 
-  async getTeacherAssignments() {
+  // =====================================
+  // ASSIGNMENTS & SUBMISSIONS
+  // =====================================
+
+  async getTeacherAssignments(params = {}) {
     const res = await axios.get(
       `${API.assignment}/teacher`,
-      getAuthConfig()
+      getAuthConfig({ params })
     );
     return res.data;
   },
@@ -167,10 +171,78 @@ const teacherService = {
 
   async getAssignmentStudents(assignmentId) {
     const res = await axios.get(
-      `${API.assignment}/teacher/${assignmentId}/students`,
+      `${API.assignment}/${assignmentId}/roster`,
       getAuthConfig()
     );
     return res.data;
+  },
+
+  async getAssignmentRoster(assignmentId) {
+    const res = await axios.get(
+      `${API.assignment}/${assignmentId}/roster`,
+      getAuthConfig()
+    );
+    return res.data;
+  },
+
+  async getAssignmentSubmissions(assignmentId, filter = "all") {
+    const params = filter && filter !== "all" ? { filter } : {};
+    const res = await axios.get(
+      `${API.assignment}/${assignmentId}/submissions`,
+      getAuthConfig({ params })
+    );
+    return res.data;
+  },
+
+  async getSubmissionDetail(submissionId) {
+    const res = await axios.get(
+      `${API.assignment}/submissions/${submissionId}`,
+      getAuthConfig()
+    );
+    return res.data;
+  },
+
+  async reviewSubmission(submissionId, payload) {
+    const res = await axios.patch(
+      `${API.assignment}/submissions/${submissionId}/review`,
+      payload,
+      getAuthConfig()
+    );
+    return res.data;
+  },
+
+  async downloadSubmissionAttachment(
+    submissionId,
+    fallbackName = "submission-attachment",
+    { preview = false } = {}
+  ) {
+    const res = await axios.get(
+      `${API.assignment}/submissions/${submissionId}/file`,
+      getAuthConfig({
+        params: preview ? { preview: "true" } : {},
+        responseType: "blob",
+      })
+    );
+    const fileName = extractFilenameFromDisposition(
+      res.headers?.["content-disposition"],
+      fallbackName
+    );
+    const blobUrl = window.URL.createObjectURL(res.data);
+
+    if (preview) {
+      window.open(blobUrl, "_blank", "noopener,noreferrer");
+      setTimeout(() => window.URL.revokeObjectURL(blobUrl), 60000);
+      return { fileName };
+    }
+
+    const anchor = document.createElement("a");
+    anchor.href = blobUrl;
+    anchor.download = fileName;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.URL.revokeObjectURL(blobUrl);
+    return { fileName };
   },
 
   // =====================================

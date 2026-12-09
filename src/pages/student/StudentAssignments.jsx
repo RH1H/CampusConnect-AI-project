@@ -5,6 +5,7 @@ import {
   Calendar,
   ClipboardList,
   Eye,
+  MessageSquare,
   RefreshCw,
   Search,
 } from "lucide-react";
@@ -21,7 +22,7 @@ import { DEMO_STUDENT_ASSIGNMENTS } from "../../data/demo/studentDemoData";
 
 const FILTERS = [
   { key: "all", label: "All" },
-  { key: "pending", label: "Pending" },
+  { key: "pending", label: "Not Submitted" },
   { key: "submitted", label: "Submitted" },
   { key: "reviewed", label: "Reviewed" },
   { key: "overdue", label: "Overdue" },
@@ -29,7 +30,7 @@ const FILTERS = [
 
 function StudentAssignments() {
   const navigate = useNavigate();
-  const { demoMode } = useOutletContext();
+  const { demoMode, refreshSummary } = useOutletContext();
 
   const [assignments, setAssignments] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -51,6 +52,7 @@ function StudentAssignments() {
       const data = await studentService.getAssignments();
       if (data?.success) {
         setAssignments(extractArray(data, "assignments"));
+        await refreshSummary?.();
       } else {
         setError(data?.message || "Unable to load assignments.");
       }
@@ -62,13 +64,14 @@ function StudentAssignments() {
     } finally {
       setLoading(false);
     }
-  }, [demoMode]);
+  }, [demoMode, refreshSummary]);
 
   useEffect(() => {
     fetchAssignments();
   }, [fetchAssignments]);
 
   const isOverdue = (item) => {
+    if (typeof item.isOverdue === "boolean") return item.isOverdue;
     const deadline = item.submissionDeadline || item.deadline;
     if (!deadline) return false;
     const subStatus = String(
@@ -131,7 +134,7 @@ function StudentAssignments() {
   return (
     <SectionCard
       title="My Assignments"
-      subtitle="Track deadlines, submit your work, and review teacher feedback"
+      subtitle="Track deadlines, submit your work, and review teacher evaluation marks & feedback"
       action={
         <button
           type="button"
@@ -178,8 +181,11 @@ function StudentAssignments() {
           {filteredAssignments.map((item) => {
             const id = item._id || item.id;
             const deadline = item.submissionDeadline || item.deadline;
-            const statusLabel = item.submissionStatus || "Not Submitted";
             const overdue = isOverdue(item);
+            const rawStatus = item.submissionStatus || "Not Submitted";
+            const displayStatus =
+              overdue && rawStatus === "Not Submitted" ? "Overdue" : rawStatus;
+            const feedbackText = item.feedback || item.remarks || "";
 
             return (
               <div
@@ -191,11 +197,11 @@ function StudentAssignments() {
                     <span className="rounded-lg bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-[#2160F5]">
                       {item.subject || "Subject"}
                     </span>
-                    <StatusBadge label={statusLabel} />
-                    {overdue ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-xs font-semibold text-rose-700">
+                    <StatusBadge label={displayStatus} />
+                    {item.lateSubmission && rawStatus !== "Late" ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-700">
                         <AlertTriangle className="h-3 w-3" />
-                        Overdue
+                        Late
                       </span>
                     ) : null}
                   </div>
@@ -220,7 +226,13 @@ function StudentAssignments() {
                     {item.marks !== null && item.marks !== undefined ? (
                       <span className="font-semibold text-emerald-700">
                         Score: {item.marks} / {item.maxMarks ?? 100}
-                        {item.grade ? ` (${item.grade})` : ""}
+                        {item.grade ? ` (Grade ${item.grade})` : ""}
+                      </span>
+                    ) : null}
+                    {feedbackText ? (
+                      <span className="inline-flex items-center gap-1 text-[#2160F5]">
+                        <MessageSquare className="h-3.5 w-3.5" />
+                        Feedback available
                       </span>
                     ) : null}
                   </div>
@@ -252,4 +264,3 @@ function StudentAssignments() {
 }
 
 export default StudentAssignments;
-

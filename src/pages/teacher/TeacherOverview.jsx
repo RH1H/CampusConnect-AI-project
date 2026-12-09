@@ -26,6 +26,7 @@ function TeacherOverview() {
     assignedClasses,
     students,
     assignments,
+    assignmentSummary,
     announcements,
     timetable,
   } = useOutletContext();
@@ -47,11 +48,15 @@ function TeacherOverview() {
 
   const activeAssignmentsCount = useMemo(
     () =>
+      assignmentSummary?.activeAssignments ??
       assignments.filter(
         (a) => String(a.status || "").toLowerCase() === "active"
       ).length,
-    [assignments]
+    [assignmentSummary, assignments]
   );
+
+  const pendingEvaluationsCount = assignmentSummary?.pendingEvaluations ?? 0;
+  const reviewedSubmissionsCount = assignmentSummary?.reviewedSubmissions ?? 0;
 
   const todaysSessions = useMemo(() => {
     if (timetable.length > 0) {
@@ -86,7 +91,7 @@ function TeacherOverview() {
               Welcome back, {firstName}!
             </h2>
             <p className="mt-1.5 max-w-xl text-sm text-blue-100">
-              Manage attendance, publish assignments, review student progress, and monitor AI early-intervention insights.
+              Manage attendance, publish assignments, evaluate submissions, and monitor AI early-intervention insights.
             </p>
             <div className="mt-5 flex flex-wrap gap-3">
               <Link
@@ -95,6 +100,13 @@ function TeacherOverview() {
               >
                 <ClipboardCheck className="h-4 w-4" />
                 Mark Attendance
+              </Link>
+              <Link
+                to="/teacher/dashboard/assignments"
+                className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 py-2 text-xs font-semibold text-white transition hover:bg-white/20"
+              >
+                <FileText className="h-4 w-4" />
+                Review Submissions ({pendingEvaluationsCount})
               </Link>
               <Link
                 to="/teacher/dashboard/ai-analytics"
@@ -132,7 +144,7 @@ function TeacherOverview() {
           icon={FileText}
           label="Active Assignments"
           value={activeAssignmentsCount}
-          subtext={`${assignments.length} total created`}
+          subtext={`${pendingEvaluationsCount} pending review · ${reviewedSubmissionsCount} reviewed`}
           accent="amber"
         />
         <StatCard
@@ -248,7 +260,7 @@ function TeacherOverview() {
         {/* Recent Assignments */}
         <SectionCard
           title="Recent Assignments"
-          subtitle="Published coursework and deadlines"
+          subtitle="Submissions and evaluation progress"
           action={
             <Link
               to="/teacher/dashboard/assignments"
@@ -260,22 +272,29 @@ function TeacherOverview() {
         >
           {assignments.length > 0 ? (
             <div className="divide-y divide-slate-100">
-              {assignments.slice(0, 4).map((item) => (
-                <div
-                  key={item._id}
-                  className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-slate-900">
-                      {item.title}
-                    </p>
-                    <p className="mt-0.5 text-xs text-slate-500">
-                      {item.subject} · {item.course} Sec {item.section}
-                    </p>
+              {assignments.slice(0, 4).map((item) => {
+                const st = item.stats || {};
+                const submitted =
+                  st.submittedCount ?? item.submissionCount ?? 0;
+                const reviewed = st.reviewedCount ?? item.reviewedCount ?? 0;
+                return (
+                  <div
+                    key={item._id}
+                    className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-slate-900">
+                        {item.title}
+                      </p>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        {item.subject} · {item.course} Sec {item.section} ·{" "}
+                        {submitted} submitted, {reviewed} reviewed
+                      </p>
+                    </div>
+                    <StatusBadge label={item.status || "Active"} />
                   </div>
-                  <StatusBadge label={item.status || "Active"} />
-                </div>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <EmptyState

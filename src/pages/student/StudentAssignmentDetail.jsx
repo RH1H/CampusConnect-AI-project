@@ -10,6 +10,7 @@ import {
   Eye,
   AlertTriangle,
   Clock,
+  RefreshCw,
 } from "lucide-react";
 
 import SectionCard from "../../components/ui/SectionCard";
@@ -18,7 +19,7 @@ import { ErrorState, LoadingState } from "../../components/ui/StateViews";
 import studentService, {
   clearStudentSession,
   getStudentToken,
-  resolveUploadUrl,
+  parseBlobErrorMessage,
 } from "../../services/studentService";
 import {
   DEMO_STUDENT_ASSIGNMENTS,
@@ -37,6 +38,7 @@ function StudentAssignmentDetail() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [showSubmitForm, setShowSubmitForm] = useState(false);
 
   const [submitData, setSubmitData] = useState({
@@ -78,17 +80,24 @@ function StudentAssignmentDetail() {
     setError("");
 
     try {
-      const [assignmentRes, submissionRes] = await Promise.all([
-        studentService.getAssignmentDetail(assignmentId),
-        studentService.getAssignmentSubmission(assignmentId),
-      ]);
+      const assignmentRes = await studentService.getAssignmentDetail(
+        assignmentId
+      );
 
       if (assignmentRes?.success === false || !assignmentRes?.assignment) {
         throw new Error(assignmentRes?.message || "Assignment not found.");
       }
 
       setAssignment(assignmentRes.assignment);
-      setSubmission(submissionRes?.submission || null);
+
+      if (assignmentRes.submission !== undefined) {
+        setSubmission(assignmentRes.submission);
+      } else {
+        const submissionRes = await studentService.getAssignmentSubmission(
+          assignmentId
+        );
+        setSubmission(submissionRes?.submission || null);
+      }
     } catch (err) {
       if (err.response?.status === 401 || err.response?.status === 403) {
         clearStudentSession();
@@ -148,7 +157,7 @@ function StudentAssignmentDetail() {
     setFileError("");
 
     if (!submitData.submissionText.trim() && !submitData.file) {
-      setError("Please enter a response or upload a file.");
+      setError("Please enter a written response or upload a file.");
       return;
     }
 
@@ -159,7 +168,8 @@ function StudentAssignmentDetail() {
         status: "Submitted",
         submittedAt: new Date().toISOString(),
         submissionText: submitData.submissionText.trim(),
-        submittedFile: null,
+        hasAttachment: Boolean(submitData.file),
+        attachmentName: submitData.file?.name || "",
         lateSubmission: false,
       });
       setSubmitData({ submissionText: "", file: null });
@@ -192,7 +202,7 @@ function StudentAssignmentDetail() {
 
       setSubmitData({ submissionText: "", file: null });
       setShowSubmitForm(false);
-      setSuccess("Assignment submitted successfully!");
+      setSuccess(data.message || "Assignment submitted successfully!");
       await refreshSummary?.();
     } catch (err) {
       setError(
@@ -202,6 +212,33 @@ function StudentAssignmentDetail() {
       );
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleAttachmentAction = async (preview = false) => {
+    if (!submission?._id) return;
+    if (demoMode) {
+      setSuccess(
+        "Demo Preview: Live attachment downloads work when Demo Preview is off."
+      );
+      return;
+    }
+    try {
+      setDownloading(true);
+      setError("");
+      await studentService.downloadSubmissionAttachment(
+        submission._id,
+        submission.attachmentName || "my-submission",
+        { preview }
+      );
+    } catch (err) {
+      const msg = await parseBlobErrorMessage(
+        err,
+        "Unable to access your submitted attachment."
+      );
+      setError(msg);
+    } finally {
+      setDownloading(false);
     }
   };
 
@@ -222,7 +259,7 @@ function StudentAssignmentDetail() {
     return (
       <LoadingState
         title="Loading Assignment"
-        description="Fetching assignment brief and submission details..."
+        description="Fetching assignment brief, submission status, and evaluation details..."
       />
     );
   }
@@ -266,21 +303,46 @@ function StudentAssignmentDetail() {
   const isReviewed =
     normalizedStatus === "reviewed" || normalizedStatus === "graded";
   const canSubmit = !submission;
+  const canResubmit = Boolean(
+    submission &&
+      assignment.allowResubmission &&
+      !isReviewed &&
+      !overdue
+  );
   const feedbackText =
-    submission?.remarks || submission?.teacherRemarks || "";
+    submission?.feedback ||
+    submission?.teacherRemarks ||
+    submission?.remarks ||
+    "";
+  const hasAttachment = Boolean(
+    submission?.hasAttachment || submission?.submittedFile
+  );
 
   return (
     <div className="space-y-6">
       {/* Top Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={() => navigate("/student/dashboard/assignments")}
-          className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 cursor-pointer"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Back to Assignments
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => navigate("/student/dashboard/assignments")}
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 cursor-pointer"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Back to Assignments
+          </button>
+
+          {!demoMode ? (
+            <button
+              type="button"
+              onClick={fetchAssignmentDetails}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Refresh
+            </button>
+          ) : null}
+        </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <span className="rounded-full bg-[#2160F5] px-3 py-1 text-xs font-semibold text-white">
@@ -319,10 +381,12 @@ function StudentAssignmentDetail() {
             subtitle={`Assigned on ${formatDate(assignment.createdAt)}`}
             action={
               <div className="flex items-center gap-2">
-                <StatusBadge label={submission?.status || "Not Submitted"} />
-                {overdue && !submission ? (
-                  <StatusBadge label="Overdue" variant="danger" />
-                ) : null}
+                <StatusBadge
+                  label={
+                    submission?.status ||
+                    (overdue ? "Overdue" : "Not Submitted")
+                  }
+                />
               </div>
             }
           >
@@ -381,35 +445,38 @@ function StudentAssignmentDetail() {
                     "No specific instructions provided."}
                 </p>
               </div>
-
-              {assignment.attachment ? (
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-900">
-                    Attachment
-                  </h3>
-                  <a
-                    href={resolveUploadUrl(assignment.attachment)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="mt-2 inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs font-semibold text-[#2160F5] hover:bg-blue-50"
-                  >
-                    <FileText className="h-4 w-4" />
-                    Download Attachment
-                    <Download className="h-3.5 w-3.5" />
-                  </a>
-                </div>
-              ) : null}
             </div>
           </SectionCard>
 
           {/* Submission Card */}
-          <SectionCard title="Your Submission">
+          <SectionCard
+            title="Your Submission"
+            action={
+              canResubmit ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSubmitData({
+                      submissionText: submission?.submissionText || "",
+                      file: null,
+                    });
+                    setShowSubmitForm(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-[#2160F5] hover:bg-blue-100 cursor-pointer"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  Resubmit
+                </button>
+              ) : null
+            }
+          >
             {submission ? (
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <StatusBadge label={submission.status} />
-                    {submission.lateSubmission ? (
+                    {submission.lateSubmission &&
+                    submission.status !== "Late" ? (
                       <StatusBadge label="Late" variant="warning" />
                     ) : null}
                   </div>
@@ -429,26 +496,47 @@ function StudentAssignmentDetail() {
                   </div>
                 ) : null}
 
-                {submission.submittedFile ? (
-                  <div>
-                    <a
-                      href={resolveUploadUrl(submission.submittedFile)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-[#2160F5] hover:bg-blue-50"
+                {hasAttachment ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {submission.isPreviewable ? (
+                      <button
+                        type="button"
+                        disabled={downloading}
+                        onClick={() => handleAttachmentAction(true)}
+                        className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-[#2160F5] hover:bg-blue-50 cursor-pointer"
+                      >
+                        <Eye className="h-4 w-4" />
+                        Preview ({submission.attachmentName || "Submitted File"})
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      disabled={downloading}
+                      onClick={() => handleAttachmentAction(false)}
+                      className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-[#2160F5] hover:bg-blue-50 cursor-pointer"
                     >
                       <FileText className="h-4 w-4" />
-                      View Submitted File
-                      <Eye className="h-3.5 w-3.5" />
-                    </a>
+                      Download{" "}
+                      {submission.attachmentName
+                        ? `(${submission.attachmentName})`
+                        : "Submitted File"}
+                      <Download className="h-3.5 w-3.5" />
+                    </button>
                   </div>
                 ) : null}
 
                 {isReviewed ? (
                   <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-2">
-                    <h4 className="text-sm font-semibold text-slate-900">
-                      Teacher Feedback & Marks
-                    </h4>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-sm font-semibold text-slate-900">
+                        Teacher Evaluation & Feedback
+                      </h4>
+                      {submission.evaluatedAt ? (
+                        <span className="text-xs text-slate-500">
+                          Evaluated: {formatDate(submission.evaluatedAt)}
+                        </span>
+                      ) : null}
+                    </div>
                     <p className="text-sm text-slate-700">
                       {feedbackText || "No remarks provided."}
                     </p>
@@ -456,7 +544,9 @@ function StudentAssignmentDetail() {
                       <span className="text-slate-900">
                         Marks:{" "}
                         {submission.marks != null
-                          ? `${submission.marks} / ${assignment.maxMarks}`
+                          ? `${submission.marks} / ${
+                              submission.maxMarks ?? assignment.maxMarks
+                            }`
                           : "Not graded"}
                       </span>
                       {submission.grade ? (
@@ -465,22 +555,28 @@ function StudentAssignmentDetail() {
                           variant="success"
                         />
                       ) : null}
-                      {submission.gradedByName ? (
+                      {submission.evaluatedByName ||
+                      submission.gradedByName ? (
                         <span className="font-normal text-slate-500">
-                          Graded by {submission.gradedByName}
+                          Evaluated by{" "}
+                          {submission.evaluatedByName ||
+                            submission.gradedByName}
                         </span>
                       ) : null}
                     </div>
                   </div>
-                ) : null}
+                ) : (
+                  <p className="text-xs text-slate-500">
+                    Your submission is awaiting teacher evaluation.
+                  </p>
+                )}
               </div>
             ) : (
               <div className="py-6 text-center">
                 <p className="text-sm text-slate-600">
                   {overdue
-                    ? "This assignment is past its deadline. "
-                    : ""}
-                  You have not submitted this assignment yet.
+                    ? "This assignment is past its deadline. Late submissions will be flagged."
+                    : "You have not submitted this assignment yet."}
                 </p>
                 {canSubmit ? (
                   <button
@@ -506,7 +602,7 @@ function StudentAssignmentDetail() {
           <SectionCard title="Deadline Status">
             <p
               className={`text-base font-bold ${
-                overdue ? "text-rose-600" : "text-slate-900"
+                overdue && !submission ? "text-rose-600" : "text-slate-900"
               }`}
             >
               {formatDate(deadline)}
@@ -531,16 +627,23 @@ function StudentAssignmentDetail() {
           </SectionCard>
 
           {isReviewed ? (
-            <SectionCard title="Grade Summary">
+            <SectionCard title="Evaluation Summary">
               <div className="text-center py-2">
                 <p className="text-3xl font-bold text-[#2160F5]">
                   {submission.marks != null
-                    ? `${submission.marks} / ${assignment.maxMarks}`
+                    ? `${submission.marks} / ${
+                        submission.maxMarks ?? assignment.maxMarks
+                      }`
                     : "—"}
                 </p>
                 {submission.grade ? (
                   <p className="mt-2 text-2xl font-extrabold text-emerald-600">
                     Grade {submission.grade}
+                  </p>
+                ) : null}
+                {submission.evaluatedAt ? (
+                  <p className="mt-2 text-xs text-slate-500">
+                    Evaluated on {formatDate(submission.evaluatedAt)}
                   </p>
                 ) : null}
               </div>
@@ -549,7 +652,7 @@ function StudentAssignmentDetail() {
         </div>
       </div>
 
-      {/* Submission Modal */}
+      {/* Submission / Resubmission Modal */}
       {showSubmitForm ? (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
@@ -561,7 +664,7 @@ function StudentAssignmentDetail() {
           >
             <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
               <h3 className="text-base font-semibold text-slate-900">
-                Submit Assignment
+                {canResubmit ? "Resubmit Assignment" : "Submit Assignment"}
               </h3>
               <button
                 type="button"
@@ -642,7 +745,11 @@ function StudentAssignmentDetail() {
                   disabled={submitting}
                   className="rounded-xl bg-[#2160F5] px-5 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
                 >
-                  {submitting ? "Submitting..." : "Submit Assignment"}
+                  {submitting
+                    ? "Submitting..."
+                    : canResubmit
+                    ? "Update Submission"
+                    : "Submit Assignment"}
                 </button>
               </div>
             </form>

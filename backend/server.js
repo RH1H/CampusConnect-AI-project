@@ -219,12 +219,22 @@ app.use(
 );
 
 // ===================================
-// AI ANALYTICS ROUTES
+// AI ANALYTICS & PHASE 4 ROUTES
 // ===================================
 
 app.use(
   "/api/ai",
   require("./routes/aiRoutes")
+);
+
+app.use(
+  "/api/analytics",
+  require("./routes/analyticsRoutes")
+);
+
+app.use(
+  "/api/interventions",
+  require("./routes/interventionRoutes")
 );
 
 // ===================================

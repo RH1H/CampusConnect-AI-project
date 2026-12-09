@@ -29,6 +29,8 @@ const escapeRegex = (value) =>
 
 const exactRegex = (value) => new RegExp(`^${escapeRegex(value)}$`, "i");
 
+const normalizeLower = (value) => String(value ?? "").trim().toLowerCase();
+
 const hasSchemaPath = (Model, path) => Boolean(Model?.schema?.path(path));
 
 /**
@@ -99,7 +101,9 @@ const getAttendanceStats = async (studentId, institutionCode) => {
   }
 
   const percentage =
-    totalSessions > 0 ? Number(((presentCount / totalSessions) * 100).toFixed(2)) : 0;
+    totalSessions > 0
+      ? Number(((presentCount / totalSessions) * 100).toFixed(2))
+      : 0;
 
   return {
     percentage,
@@ -158,7 +162,8 @@ const getStudentPerformance = async (studentId, institutionCode) => {
   }
 
   const avgPercentage =
-    results.reduce((sum, r) => sum + Number(r.percentage || 0), 0) / results.length;
+    results.reduce((sum, r) => sum + Number(r.percentage || 0), 0) /
+    results.length;
 
   const grades = {};
   for (const r of results) {
@@ -176,13 +181,18 @@ const getStudentPerformance = async (studentId, institutionCode) => {
 };
 
 /**
- * Get student assignment completion stats scoped strictly to eligible assignments
+ * Get student assignment completion & evaluated marks stats scoped strictly to eligible assignments.
+ * Never treats unevaluated assignments as zero marks.
  * @param {ObjectId|string} studentId
  * @param {string} [institutionCode]
  * @param {Object} [studentDoc]
  * @returns {Promise<Object>}
  */
-const getAssignmentStats = async (studentId, institutionCode, studentDoc = null) => {
+const getAssignmentStats = async (
+  studentId,
+  institutionCode,
+  studentDoc = null
+) => {
   const student =
     studentDoc ||
     (await Student.findById(studentId)
@@ -196,6 +206,10 @@ const getAssignmentStats = async (studentId, institutionCode, studentDoc = null)
       total: 0,
       submitted: 0,
       pending: 0,
+      missing: 0,
+      lateSubmissions: 0,
+      evaluated: 0,
+      averageAssignmentMarks: null,
       completionRate: 0,
       hasData: false,
     };
@@ -220,36 +234,54 @@ const getAssignmentStats = async (studentId, institutionCode, studentDoc = null)
     assignmentQuery.section = exactRegex(student.section);
   }
   if (hasSchemaPath(Assignment, "status")) {
-    assignmentQuery.status = { $ne: "Archived" };
+    assignmentQuery.status = "Active";
   }
 
-  // Scope by subject if student has selected subjects and Assignment tracks subject
-  const selectedIds = Array.isArray(student.selectedSubjects)
-    ? student.selectedSubjects
-    : [];
+  const [rawAssignments, offeredSubjects] = await Promise.all([
+    Assignment.find(assignmentQuery)
+      .select("_id subject department maxMarks submissionDeadline")
+      .lean(),
+    Subject.find({
+      institutionCode: exactRegex(resolvedInstitution),
+      course: exactRegex(student.course),
+      academicYear: exactRegex(student.academicYear),
+      semester: exactRegex(student.semester),
+      status: "Active",
+    })
+      .select("_id name subjectType")
+      .lean(),
+  ]);
 
-  if (selectedIds.length > 0 && hasSchemaPath(Assignment, "subject")) {
-    const subjectFieldInstance = Assignment.schema.path("subject")?.instance;
-    if (subjectFieldInstance === "ObjectId" || subjectFieldInstance === "ObjectID") {
-      assignmentQuery.subject = { $in: selectedIds };
-    } else if (subjectFieldInstance === "String") {
-      const subjectDocs = await Subject.find({ _id: { $in: selectedIds } })
-        .select("name")
-        .lean();
-      const subjectNames = subjectDocs.map((s) => s.name).filter(Boolean);
-      if (subjectNames.length > 0) {
-        assignmentQuery.subject = {
-          $in: subjectNames.map((name) => exactRegex(name)),
-        };
-      }
+  const selectedIds = new Set(
+    (Array.isArray(student.selectedSubjects)
+      ? student.selectedSubjects
+      : []
+    ).map((id) => String(id?._id || id))
+  );
+
+  const assignments = rawAssignments.filter((asg) => {
+    const matchingSubjects = offeredSubjects.filter(
+      (subj) => normalizeLower(subj.name) === normalizeLower(asg.subject)
+    );
+    if (!matchingSubjects.length) {
+      return (
+        !asg.department ||
+        normalizeLower(asg.department) === normalizeLower(student.department)
+      );
     }
-  } else if (student.department && hasSchemaPath(Assignment, "department")) {
-    assignmentQuery.department = exactRegex(student.department);
-  }
-
-  const assignments = await Assignment.find(assignmentQuery)
-    .select("_id submissionDeadline")
-    .lean();
+    const isElective = matchingSubjects.some(
+      (subj) => subj.subjectType === "Elective"
+    );
+    const enrolled = matchingSubjects.some((subj) =>
+      selectedIds.has(String(subj._id))
+    );
+    if (isElective) return enrolled;
+    return (
+      enrolled ||
+      selectedIds.size === 0 ||
+      normalizeLower(asg.department) === normalizeLower(student.department)
+    );
+  });
 
   const totalAssignments = assignments.length;
 
@@ -258,6 +290,10 @@ const getAssignmentStats = async (studentId, institutionCode, studentDoc = null)
       total: 0,
       submitted: 0,
       pending: 0,
+      missing: 0,
+      lateSubmissions: 0,
+      evaluated: 0,
+      averageAssignmentMarks: null,
       completionRate: 0,
       hasData: false,
     };
@@ -277,12 +313,17 @@ const getAssignmentStats = async (studentId, institutionCode, studentDoc = null)
 
   const submissions = await Submission.find(submissionQuery)
     .select(
-      `${submissionAssignmentField || ""} submittedAt submittedFile status`.trim()
+      `${submissionAssignmentField || ""} submittedAt submittedFile status lateSubmission marks maxMarks`.trim()
     )
     .lean();
 
   const submittedAssignmentIds = new Set();
-  let fallbackCount = 0;
+  const evaluatedPercentages = [];
+  let lateCount = 0;
+
+  const maxMarksById = new Map(
+    assignments.map((a) => [String(a._id), Number(a.maxMarks || 100)])
+  );
 
   for (const s of submissions) {
     const isSubmitted = Boolean(
@@ -292,27 +333,58 @@ const getAssignmentStats = async (studentId, institutionCode, studentDoc = null)
     );
     if (!isSubmitted) continue;
 
-    const linkedId = submissionAssignmentField ? s[submissionAssignmentField] : null;
+    const linkedId = submissionAssignmentField
+      ? s[submissionAssignmentField]
+      : null;
     if (linkedId) {
       submittedAssignmentIds.add(String(linkedId));
-    } else {
-      fallbackCount += 1;
+    }
+    if (s.lateSubmission || s.status === "Late") {
+      lateCount += 1;
+    }
+    if (
+      s.marks !== null &&
+      s.marks !== undefined &&
+      Number.isFinite(Number(s.marks))
+    ) {
+      const maxM = Number(maxMarksById.get(String(linkedId)) || s.maxMarks || 100);
+      if (maxM > 0) {
+        evaluatedPercentages.push((Number(s.marks) / maxM) * 100);
+      }
     }
   }
 
-  const submittedCount = submissionAssignmentField
-    ? submittedAssignmentIds.size
-    : Math.min(totalAssignments, fallbackCount);
-
+  const submittedCount = submittedAssignmentIds.size;
   const pendingCount = Math.max(0, totalAssignments - submittedCount);
+  const now = new Date();
+  const missingCount = assignments.filter(
+    (a) =>
+      !submittedAssignmentIds.has(String(a._id)) &&
+      a.submissionDeadline &&
+      new Date(a.submissionDeadline) < now
+  ).length;
+
   const completionRate = Number(
     ((submittedCount / totalAssignments) * 100).toFixed(2)
   );
+  const averageAssignmentMarks =
+    evaluatedPercentages.length > 0
+      ? Number(
+          (
+            evaluatedPercentages.reduce((sum, p) => sum + p, 0) /
+            evaluatedPercentages.length
+          ).toFixed(2)
+        )
+      : null;
 
   return {
     total: totalAssignments,
     submitted: submittedCount,
     pending: pendingCount,
+    missing: missingCount,
+    lateSubmissions: lateCount,
+    evaluated: evaluatedPercentages.length,
+    averageAssignmentMarks,
     completionRate,
     hasData: true,
   };
@@ -360,7 +432,11 @@ const generateRiskExplanation = (
 /**
  * Generate actionable recommendations based on actual risk factors
  */
-const generateRecommendations = (riskLevel, reasons = [], insufficientData = false) => {
+const generateRecommendations = (
+  riskLevel,
+  reasons = [],
+  insufficientData = false
+) => {
   if (insufficientData) {
     return [
       {
@@ -404,7 +480,8 @@ const generateRecommendations = (riskLevel, reasons = [], insufficientData = fal
   if (riskLevel === "high") {
     recommendations.push({
       priority: "high",
-      action: "Schedule a parent-teacher meeting to coordinate support at home and school.",
+      action:
+        "Schedule a parent-teacher meeting to coordinate support at home and school.",
       responsible: "parent",
     });
   } else if (recommendations.length === 0) {
@@ -443,6 +520,14 @@ const assessStudentRisk = async (studentId, institutionCode) => {
     getAssignmentStats(studentId, resolvedInstitution, student),
   ]);
 
+  const effectiveAvgGrade = performance.hasData
+    ? performance.avgPercentage
+    : assignmentStats.averageAssignmentMarks !== null
+      ? assignmentStats.averageAssignmentMarks
+      : 0;
+  const hasAnyGrades =
+    performance.hasData || assignmentStats.averageAssignmentMarks !== null;
+
   let weightedPenalty = 0;
   let activeWeight = 0;
   const reasons = [];
@@ -466,20 +551,20 @@ const assessStudentRisk = async (studentId, institutionCode) => {
     }
   }
 
-  if (performance.hasData) {
+  if (hasAnyGrades) {
     activeWeight += 0.35;
-    if (performance.avgPercentage < 50) {
+    if (effectiveAvgGrade < 50) {
       weightedPenalty += 0.35;
       reasons.push({
         category: "grades",
-        description: `Low average grade: ${performance.avgPercentage.toFixed(1)}%`,
+        description: `Low average grade: ${effectiveAvgGrade.toFixed(1)}%`,
         weight: 0.35,
       });
-    } else if (performance.avgPercentage < 75) {
+    } else if (effectiveAvgGrade < 75) {
       weightedPenalty += 0.15;
       reasons.push({
         category: "grades",
-        description: `Moderate average grade: ${performance.avgPercentage.toFixed(1)}%`,
+        description: `Moderate average grade: ${effectiveAvgGrade.toFixed(1)}%`,
         weight: 0.15,
       });
     }
@@ -524,11 +609,11 @@ const assessStudentRisk = async (studentId, institutionCode) => {
   const explanation = generateRiskExplanation(
     riskLevel,
     attendanceStats.percentage,
-    performance.avgPercentage,
+    effectiveAvgGrade,
     assignmentStats.completionRate,
     {
       hasAttendance: attendanceStats.hasData,
-      hasGrades: performance.hasData,
+      hasGrades: hasAnyGrades,
       hasAssignments: assignmentStats.hasData,
       insufficientData,
     }
@@ -550,12 +635,12 @@ const assessStudentRisk = async (studentId, institutionCode) => {
     insufficientData,
     dataAvailability: {
       attendance: attendanceStats.hasData,
-      grades: performance.hasData,
+      grades: hasAnyGrades,
       assignments: assignmentStats.hasData,
     },
     reasons,
     latestAttendancePercentage: Number(attendanceStats.percentage.toFixed(1)),
-    avgGrade: Number(performance.avgPercentage.toFixed(1)),
+    avgGrade: Number(effectiveAvgGrade.toFixed(1)),
     pendingAssignments: assignmentStats.pending,
     completedAssignments: assignmentStats.submitted,
     totalAssignments: assignmentStats.total,
@@ -578,21 +663,26 @@ const generateProgressSummary = async (studentId, institutionCode) => {
 
   const resolvedInstitution = institutionCode || student.institutionCode;
 
-  const [attendanceStats, performance, assignmentStats, riskData, subjectPerformance] =
-    await Promise.all([
-      getAttendanceStats(studentId, resolvedInstitution),
-      getStudentPerformance(studentId, resolvedInstitution),
-      getAssignmentStats(studentId, resolvedInstitution, student),
-      assessStudentRisk(studentId, resolvedInstitution),
-      Result.find({
-        student: studentId,
-        ...(resolvedInstitution
-          ? { institutionCode: exactRegex(resolvedInstitution) }
-          : {}),
-      })
-        .select("percentage subject grade")
-        .lean(),
-    ]);
+  const [
+    attendanceStats,
+    performance,
+    assignmentStats,
+    riskData,
+    subjectPerformance,
+  ] = await Promise.all([
+    getAttendanceStats(studentId, resolvedInstitution),
+    getStudentPerformance(studentId, resolvedInstitution),
+    getAssignmentStats(studentId, resolvedInstitution, student),
+    assessStudentRisk(studentId, resolvedInstitution),
+    Result.find({
+      student: studentId,
+      ...(resolvedInstitution
+        ? { institutionCode: exactRegex(resolvedInstitution) }
+        : {}),
+    })
+      .select("percentage subject grade")
+      .lean(),
+  ]);
 
   const subjectStats = {};
   for (const r of subjectPerformance) {
@@ -610,7 +700,8 @@ const generateProgressSummary = async (studentId, institutionCode) => {
       data.percentages.length > 0
         ? Number(
             (
-              data.percentages.reduce((a, b) => a + b, 0) / data.percentages.length
+              data.percentages.reduce((a, b) => a + b, 0) /
+              data.percentages.length
             ).toFixed(2)
           )
         : 0;
@@ -625,13 +716,19 @@ const generateProgressSummary = async (studentId, institutionCode) => {
     if (avg < 70) weakAreas.push({ subject, avg });
   }
 
+  const hasAcademicScore =
+    performance.hasData || assignmentStats.averageAssignmentMarks !== null;
+  const academicScoreVal = performance.hasData
+    ? performance.avgPercentage
+    : assignmentStats.averageAssignmentMarks ?? 0;
+
   const parentSummary = {
     overall: {
       attendance: attendanceStats.hasData
         ? `${attendanceStats.percentage.toFixed(1)}%`
         : "No records yet",
-      academics: performance.hasData
-        ? `${performance.avgPercentage.toFixed(1)}%`
+      academics: hasAcademicScore
+        ? `${academicScoreVal.toFixed(1)}%`
         : "No results yet",
       assignments: assignmentStats.hasData
         ? `${assignmentStats.completionRate.toFixed(1)}%`
@@ -640,13 +737,13 @@ const generateProgressSummary = async (studentId, institutionCode) => {
     strengths:
       strengths.length > 0
         ? `Strong performance in: ${strengths.map((s) => s.subject).join(", ")}`
-        : performance.hasData
+        : hasAcademicScore
           ? "Consistent effort across evaluated subjects"
           : "No graded assessments available yet",
     areasForImprovement:
       weakAreas.length > 0
         ? `Focus on: ${weakAreas.map((w) => w.subject).join(", ")}`
-        : performance.hasData
+        : hasAcademicScore
           ? "Maintain current progress"
           : "Monitor upcoming assessments as results are published",
     riskLevel: riskData?.insufficientData
@@ -664,11 +761,11 @@ const generateProgressSummary = async (studentId, institutionCode) => {
         ? "good"
         : "needs_attention";
 
-  const performanceTrend = !performance.hasData
+  const performanceTrend = !hasAcademicScore
     ? "insufficient_data"
-    : performance.avgPercentage >= 85
+    : academicScoreVal >= 85
       ? "strong"
-      : performance.avgPercentage >= 70
+      : academicScoreVal >= 70
         ? "stable"
         : "needs_attention";
 

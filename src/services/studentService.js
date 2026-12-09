@@ -70,7 +70,7 @@ export const extractArray = (data, key) => {
 
 const extractFilenameFromDisposition = (
   disposition,
-  fallback = "study-material"
+  fallback = "attachment"
 ) => {
   if (!disposition || typeof disposition !== "string") return fallback;
   const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
@@ -159,6 +159,40 @@ const studentService = {
       getAuthConfig()
     );
     return res.data;
+  },
+
+  async downloadSubmissionAttachment(
+    submissionId,
+    fallbackName = "my-submission",
+    { preview = false } = {}
+  ) {
+    const res = await axios.get(
+      `${API.assignment}/submissions/${submissionId}/file`,
+      getAuthConfig({
+        params: preview ? { preview: "true" } : {},
+        responseType: "blob",
+      })
+    );
+    const fileName = extractFilenameFromDisposition(
+      res.headers?.["content-disposition"],
+      fallbackName
+    );
+    const blobUrl = window.URL.createObjectURL(res.data);
+
+    if (preview) {
+      window.open(blobUrl, "_blank", "noopener,noreferrer");
+      setTimeout(() => window.URL.revokeObjectURL(blobUrl), 60000);
+      return { fileName };
+    }
+
+    const anchor = document.createElement("a");
+    anchor.href = blobUrl;
+    anchor.download = fileName;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.URL.revokeObjectURL(blobUrl);
+    return { fileName };
   },
 
   // =====================================

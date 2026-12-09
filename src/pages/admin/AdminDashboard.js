@@ -1,4 +1,3 @@
-
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
@@ -8,6 +7,7 @@ import AdminSubjects from "./AdminSubjects";
 import AdminSupportQueries from "./AdminSupportQueries";
 import AdminAcademicCalendar from "./AdminAcademicCalendar";
 import AdminLeaveManagement from "./AdminLeaveManagement";
+import AdminAnalyticsInsights from "./AdminAnalyticsInsights";
 
 import {
   LayoutDashboard,
@@ -33,6 +33,7 @@ import {
   AlertCircle,
   LifeBuoy,
   CalendarDays,
+  BarChart3,
 } from "lucide-react";
 
 import "./AdminDashboard.css";
@@ -129,6 +130,7 @@ function AdminDashboard() {
 
   const menuItems = [
     { name: "Dashboard", icon: LayoutDashboard },
+    { name: "Analytics & Insights", icon: BarChart3 },
     { name: "Students", icon: Users },
     { name: "Teachers", icon: GraduationCap },
     { name: "Parents", icon: UserRound },
@@ -3091,6 +3093,11 @@ function AdminDashboard() {
                     <h3>Quick Access</h3>
 
                     <div className="admin-quick-grid">
+                      <button onClick={() => setActiveMenu("Analytics & Insights")}>
+                        <BarChart3 size={21} />
+                        <span>Analytics & Insights</span>
+                        <ChevronRight size={17} />
+                      </button>
                       <button
                         onClick={() =>
                           setActiveMenu("Students")
@@ -3123,6 +3130,11 @@ function AdminDashboard() {
                     </div>
                   </section>
                 </>
+              )}
+
+              {/* ANALYTICS & INSIGHTS PAGE */}
+              {activeMenu === "Analytics & Insights" && (
+                <AdminAnalyticsInsights />
               )}
 
               {/* STUDENTS PAGE */}

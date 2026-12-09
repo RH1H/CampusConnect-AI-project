@@ -1,4 +1,3 @@
-
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL ||
   "http://localhost:5000/api";
@@ -70,15 +69,20 @@ const API = {
     import.meta.env.VITE_STUDY_MATERIAL_API_URL ||
     `${API_BASE_URL}/study-materials`,
 
-  // Academic Calendar APIs - Phase 2 (NEW)
+  // Academic Calendar APIs - Phase 2
   academicCalendar:
     import.meta.env.VITE_ACADEMIC_CALENDAR_API_URL ||
     `${API_BASE_URL}/academic-calendar`,
 
-  // Exam Schedule APIs - Phase 2 (NEW)
+  // Exam Schedule APIs - Phase 2
   examSchedule:
     import.meta.env.VITE_EXAM_SCHEDULE_API_URL ||
     `${API_BASE_URL}/exam-schedules`,
+
+  // Leave Management APIs - Phase 3
+  leaves:
+    import.meta.env.VITE_LEAVES_API_URL ||
+    `${API_BASE_URL}/leaves`,
 
   // Meeting APIs
   meeting:
@@ -99,6 +103,15 @@ const API = {
   ai:
     import.meta.env.VITE_AI_API_URL ||
     `${API_BASE_URL}/ai`,
+
+  // Phase 4: Performance Analytics & Early Warning APIs
+  analytics:
+    import.meta.env.VITE_ANALYTICS_API_URL ||
+    `${API_BASE_URL}/analytics`,
+
+  interventions:
+    import.meta.env.VITE_INTERVENTIONS_API_URL ||
+    `${API_BASE_URL}/interventions`,
 
   // Notification APIs
   notification:

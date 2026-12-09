@@ -73,9 +73,7 @@ const getStudentAnalytics = async (req, res) => {
     });
 
     const attendancePercentage =
-      totalSessions > 0
-        ? (presentCount / totalSessions) * 100
-        : 0;
+      totalSessions > 0 ? (presentCount / totalSessions) * 100 : 0;
 
     const results = await Result.find({
       student: student._id,
@@ -96,8 +94,7 @@ const getStudentAnalytics = async (req, res) => {
 
         const grade = result.grade || "Unknown";
 
-        resultStats.grades[grade] =
-          (resultStats.grades[grade] || 0) + 1;
+        resultStats.grades[grade] = (resultStats.grades[grade] || 0) + 1;
       });
 
       resultStats.avgPercentage = Number(
@@ -105,30 +102,11 @@ const getStudentAnalytics = async (req, res) => {
       );
     }
 
-    const submissions = await Submission.find({
-      student: student._id,
-    });
-
-    const assignmentStats = {
-      total: submissions.length,
-      submitted: submissions.filter(
-        (submission) => submission.submittedAt
-      ).length,
-      pending: submissions.filter(
-        (submission) => !submission.submittedAt
-      ).length,
-      completionRate: 0,
-    };
-
-    assignmentStats.completionRate =
-      assignmentStats.total > 0
-        ? Number(
-            (
-              (assignmentStats.submitted / assignmentStats.total) *
-              100
-            ).toFixed(2)
-          )
-        : 0;
+    const assignmentStats = await aiService.getAssignmentStats(
+      student._id,
+      institutionCode || student.institutionCode,
+      student
+    );
 
     const riskAssessment = await StudentRiskAssessment.findOne({
       student: student._id,
@@ -200,8 +178,7 @@ const getStudentsWithRiskAssessment = async (req, res) => {
 
     const filteredStudents = riskLevel
       ? riskStudents.filter(
-          (assessment) =>
-            assessment.riskLevel === riskLevel
+          (assessment) => assessment.riskLevel === riskLevel
         )
       : riskStudents;
 
@@ -243,10 +220,7 @@ const updateRiskAssessments = async (req, res) => {
 
     for (const student of students) {
       const code = institutionCode || student.institutionCode;
-      const assessment = await aiService.assessStudentRisk(
-        student._id,
-        code
-      );
+      const assessment = await aiService.assessStudentRisk(student._id, code);
 
       if (assessment) {
         await StudentRiskAssessment.findOneAndUpdate(
@@ -318,14 +292,9 @@ const getPlatformAnalytics = async (req, res) => {
     ]);
 
     const riskDistribution = {
-      low:
-        riskStats.find((item) => item._id === "low")?.count || 0,
-
-      medium:
-        riskStats.find((item) => item._id === "medium")?.count || 0,
-
-      high:
-        riskStats.find((item) => item._id === "high")?.count || 0,
+      low: riskStats.find((item) => item._id === "low")?.count || 0,
+      medium: riskStats.find((item) => item._id === "medium")?.count || 0,
+      high: riskStats.find((item) => item._id === "high")?.count || 0,
     };
 
     return res.status(200).json({

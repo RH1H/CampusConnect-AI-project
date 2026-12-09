@@ -1,9 +1,9 @@
+
 const mongoose = require("mongoose");
 
 /*
- * Student Risk Assessment model for AI-powered risk detection.
- * Identifies students who may need academic intervention based on
- * attendance patterns, academic performance, and assignment completion.
+ * Student Risk Assessment model for rule-based + AI-assisted early warning detection.
+ * Supports low, moderate (legacy: medium), high, and insufficient_data classifications.
  */
 const riskAssessmentSchema = new mongoose.Schema(
   {
@@ -25,7 +25,7 @@ const riskAssessmentSchema = new mongoose.Schema(
     },
     riskLevel: {
       type: String,
-      enum: ["low", "medium", "high"],
+      enum: ["low", "moderate", "medium", "high", "insufficient_data"],
       required: true,
     },
     riskScore: {
@@ -34,24 +34,41 @@ const riskAssessmentSchema = new mongoose.Schema(
       min: 0,
       max: 1,
     },
-    reasons: [{
-      category: {
-        type: String,
-        enum: ["attendance", "grades", "assignments", "engagement", "other"],
-        required: true,
+    dataStatus: {
+      type: String,
+      enum: ["available", "partial", "insufficient_data"],
+      default: "available",
+    },
+    dataAvailability: {
+      attendance: { type: Boolean, default: false },
+      grades: { type: Boolean, default: false },
+      assignments: { type: Boolean, default: false },
+    },
+    reasons: [
+      {
+        category: {
+          type: String,
+          enum: ["attendance", "grades", "assignments", "engagement", "other"],
+          required: true,
+        },
+        description: {
+          type: String,
+          trim: true,
+        },
+        weight: {
+          type: Number,
+          min: 0,
+          max: 1,
+          default: 0.33,
+        },
       },
-      description: {
-        type: String,
-        trim: true,
-      },
-      weight: {
-        type: Number,
-        min: 0,
-        max: 1,
-        default: 0.33,
-      },
-    }],
+    ],
     latestAttendancePercentage: {
+      type: Number,
+      min: 0,
+      max: 100,
+    },
+    effectiveAttendancePercentage: {
       type: Number,
       min: 0,
       max: 100,
@@ -60,6 +77,12 @@ const riskAssessmentSchema = new mongoose.Schema(
       type: Number,
       min: 0,
       max: 100,
+    },
+    assignmentCompletionRate: {
+      type: Number,
+      min: 0,
+      max: 100,
+      default: 0,
     },
     pendingAssignments: {
       type: Number,
@@ -73,28 +96,34 @@ const riskAssessmentSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+    thresholdSnapshot: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
     aiGenerated: {
       type: Boolean,
-      default: true,
+      default: false,
     },
     aiExplanation: {
       type: String,
       trim: true,
     },
-    recommendations: [{
-      priority: {
-        type: String,
-        enum: ["high", "medium", "low"],
+    recommendations: [
+      {
+        priority: {
+          type: String,
+          enum: ["high", "medium", "low"],
+        },
+        action: {
+          type: String,
+          trim: true,
+        },
+        responsible: {
+          type: String,
+          enum: ["teacher", "parent", "student", "system"],
+        },
       },
-      action: {
-        type: String,
-        trim: true,
-      },
-      responsible: {
-        type: String,
-        enum: ["teacher", "parent", "student", "system"],
-      },
-    }],
+    ],
     assessedAt: {
       type: Date,
       default: Date.now,
@@ -109,8 +138,13 @@ const riskAssessmentSchema = new mongoose.Schema(
   }
 );
 
-riskAssessmentSchema.index({ student: 1 }, { unique: true, partialFilterExpression: { deleted: { $ne: true } } });
+riskAssessmentSchema.index(
+  { student: 1 },
+  { unique: true, partialFilterExpression: { deleted: { $ne: true } } }
+);
 riskAssessmentSchema.index({ institutionCode: 1, riskLevel: 1, assessedAt: -1 });
 riskAssessmentSchema.index({ riskScore: -1 });
 
-module.exports = mongoose.model("StudentRiskAssessment", riskAssessmentSchema);
+module.exports =
+  mongoose.models.StudentRiskAssessment ||
+  mongoose.model("StudentRiskAssessment", riskAssessmentSchema);

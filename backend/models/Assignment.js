@@ -12,6 +12,11 @@ const assignmentSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    teacherAssignment: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "TeacherAssignment",
+      default: null,
+    },
     institutionCode: {
       type: String,
       required: true,
@@ -73,6 +78,10 @@ const assignmentSchema = new mongoose.Schema(
       type: Date,
       required: true,
     },
+    allowResubmission: {
+      type: Boolean,
+      default: false,
+    },
     status: {
       type: String,
       enum: ["Active", "Inactive", "Archived"],
@@ -93,4 +102,6 @@ assignmentSchema.index({
   section: 1,
 });
 
-module.exports = mongoose.model("Assignment", assignmentSchema);
+module.exports =
+  mongoose.models.Assignment ||
+  mongoose.model("Assignment", assignmentSchema);

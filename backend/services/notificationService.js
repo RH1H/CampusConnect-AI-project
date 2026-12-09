@@ -48,7 +48,6 @@ const exactRegex = (value) =>
 const normalizeLower = (value) =>
   String(value ?? "").trim().toLowerCase();
 
-// Strip emails, phone numbers, auth headers, and API keys before logging or storing errors.
 const sanitizeErrorMessage = (error) => {
   const raw =
     typeof error === "string"
@@ -84,11 +83,6 @@ const formatDisplayDate = (isoDate) => {
   })} (${isoDate})`;
 };
 
-/**
- * Validate and normalize Indian mobile numbers.
- * Accepts 10 digits, 0-prefixed 11 digits, 91-prefixed 12 digits, or +91 E.164
- * (with optional spaces/hyphens). Indian mobile numbers must start with 6, 7, 8, or 9.
- */
 const normalizeIndianMobile = (mobile) => {
   const raw = String(mobile ?? "").trim();
   if (!raw) {
@@ -188,7 +182,6 @@ const getMailTransporter = () => {
       ...timeoutOptions,
     });
   } else {
-    // Default to Gmail SMTP
     cachedTransporter = nodemailer.createTransport({
       service: "gmail",
       auth: {
@@ -202,7 +195,11 @@ const getMailTransporter = () => {
   return cachedTransporter;
 };
 
-const fetchWithTimeout = async (url, options = {}, timeoutMs = DEFAULT_TIMEOUT_MS) => {
+const fetchWithTimeout = async (
+  url,
+  options = {},
+  timeoutMs = DEFAULT_TIMEOUT_MS
+) => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -217,7 +214,10 @@ const fetchWithTimeout = async (url, options = {}, timeoutMs = DEFAULT_TIMEOUT_M
 
 const resolveSmsProvider = () => {
   const explicit = String(process.env.SMS_PROVIDER || "").trim().toLowerCase();
-  if (explicit && ["textbee", "plivo", "fast2sms", "twilio"].includes(explicit)) {
+  if (
+    explicit &&
+    ["textbee", "plivo", "fast2sms", "twilio"].includes(explicit)
+  ) {
     return explicit;
   }
   if (process.env.TEXTBEE_API_KEY) {
@@ -304,7 +304,8 @@ const sendViaPlivo = async ({ e164Mobile, message }) => {
   const powerpackUuid = process.env.PLIVO_POWERPACK_UUID;
   const senderId = process.env.PLIVO_SENDER_ID || "CampusAI";
   const callbackUrl =
-    process.env.PLIVO_STATUS_CALLBACK_URL || process.env.SMS_STATUS_CALLBACK_URL;
+    process.env.PLIVO_STATUS_CALLBACK_URL ||
+    process.env.SMS_STATUS_CALLBACK_URL;
 
   if (!authId || !authToken) {
     return {
@@ -347,7 +348,9 @@ const sendViaPlivo = async ({ e164Mobile, message }) => {
 
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(data.error || data.message || `Plivo HTTP ${response.status}`);
+    throw new Error(
+      data.error || data.message || `Plivo HTTP ${response.status}`
+    );
   }
 
   const messageUuid = Array.isArray(data.message_uuid)
@@ -442,7 +445,8 @@ const sendViaTwilio = async ({ e164Mobile, message }) => {
   const fromNumber = process.env.TWILIO_PHONE_NUMBER;
   const contentSid = process.env.TWILIO_CONTENT_SID;
   const callbackUrl =
-    process.env.TWILIO_STATUS_CALLBACK_URL || process.env.SMS_STATUS_CALLBACK_URL;
+    process.env.TWILIO_STATUS_CALLBACK_URL ||
+    process.env.SMS_STATUS_CALLBACK_URL;
 
   if (!sid || !token || !fromNumber) {
     return {
@@ -803,10 +807,6 @@ const sendEmailAlert = async ({
   };
 };
 
-/**
- * Create a pending notification record atomically using dedupeKey.
- * Returns { created: true, doc } or { created: false, duplicate: true }.
- */
 const reserveChannelNotification = async ({
   alert,
   channel,
@@ -882,7 +882,9 @@ const mapProviderStateToDeliveryStatus = (providerState) => {
   const state = String(providerState || "").trim().toLowerCase();
   if (state === "delivered") return "delivered";
   if (state === "sent") return "sent";
-  if (["queued", "accepted", "sending", "pending", "dispatched"].includes(state)) {
+  if (
+    ["queued", "accepted", "sending", "pending", "dispatched"].includes(state)
+  ) {
     return "accepted";
   }
   if (["failed", "undelivered", "rejected"].includes(state)) return "failed";
@@ -957,13 +959,17 @@ const fetchProviderMessageStatus = async ({ provider, providerMessageId }) => {
 
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      throw new Error(data.error || data.message || `Plivo status HTTP ${response.status}`);
+      throw new Error(
+        data.error || data.message || `Plivo status HTTP ${response.status}`
+      );
     }
 
     return {
       providerState: String(data.message_state || "queued").toLowerCase(),
       errorCode:
-        data.error_code && data.error_code !== "000" ? String(data.error_code) : "",
+        data.error_code && data.error_code !== "000"
+          ? String(data.error_code)
+          : "",
     };
   }
 
@@ -997,11 +1003,7 @@ const fetchProviderMessageStatus = async ({ provider, providerMessageId }) => {
   return null;
 };
 
-const dispatchChannelForAlert = async ({
-  alert,
-  channel,
-  options = {},
-}) => {
+const dispatchChannelForAlert = async ({ alert, channel, options = {} }) => {
   const message =
     channel === "sms"
       ? buildAbsenceSmsText({
@@ -1228,10 +1230,6 @@ const sendAbsenceNotifications = async (alerts = [], options = {}) => {
   return summary;
 };
 
-/**
- * Poll Textbee/Plivo/Twilio for actual delivery status on SMS notifications
- * that were accepted by the provider (`deliveryStatus: "accepted"` or `"sent"`).
- */
 const syncSmsDeliveryStatus = async ({
   institutionCode,
   notificationIds,
@@ -1281,7 +1279,9 @@ const syncSmsDeliveryStatus = async ({
       }
 
       stats.checked += 1;
-      const mappedStatus = mapProviderStateToDeliveryStatus(statusInfo.providerState);
+      const mappedStatus = mapProviderStateToDeliveryStatus(
+        statusInfo.providerState
+      );
       const now = new Date();
 
       if (mappedStatus === "delivered") {
@@ -1327,16 +1327,16 @@ const syncSmsDeliveryStatus = async ({
   return stats;
 };
 
-/**
- * Handle Textbee webhook events (`MESSAGE_SENT`, `MESSAGE_DELIVERED`, `MESSAGE_FAILED`).
- */
 const processTextbeeStatusWebhook = async (payload = {}) => {
   const smsBatchId = String(payload.smsBatchId || "").trim();
-  const rawEvent = String(payload.webhookEvent || payload.event || "").trim().toUpperCase();
+  const rawEvent = String(payload.webhookEvent || payload.event || "")
+    .trim()
+    .toUpperCase();
   let providerState = String(payload.status || "").trim().toLowerCase();
 
   if (!providerState && rawEvent === "MESSAGE_SENT") providerState = "sent";
-  if (!providerState && rawEvent === "MESSAGE_DELIVERED") providerState = "delivered";
+  if (!providerState && rawEvent === "MESSAGE_DELIVERED")
+    providerState = "delivered";
   if (!providerState && rawEvent === "MESSAGE_FAILED") providerState = "failed";
 
   if (!smsBatchId || !providerState) {
@@ -1390,13 +1390,16 @@ const processTextbeeStatusWebhook = async (payload = {}) => {
   };
 };
 
-/**
- * Handle Plivo StatusCallback webhook updates (`MessageUUID`, `Status`, `ErrorCode`).
- */
 const processPlivoStatusWebhook = async (payload = {}) => {
-  const messageUuid = String(payload.MessageUUID || payload.message_uuid || "").trim();
-  const providerState = String(payload.Status || payload.status || "").trim().toLowerCase();
-  const errorCode = String(payload.ErrorCode || payload.error_code || "").trim();
+  const messageUuid = String(
+    payload.MessageUUID || payload.message_uuid || ""
+  ).trim();
+  const providerState = String(payload.Status || payload.status || "")
+    .trim()
+    .toLowerCase();
+  const errorCode = String(
+    payload.ErrorCode || payload.error_code || ""
+  ).trim();
 
   if (!messageUuid || !providerState) {
     return { updated: false, reason: "Missing MessageUUID or Status." };
@@ -1448,10 +1451,6 @@ const processPlivoStatusWebhook = async (payload = {}) => {
   };
 };
 
-/**
- * Safely retry failed email/SMS absence notifications stored in MongoDB.
- * Uses atomic pending lock so concurrent callers cannot double-send.
- */
 const retryFailedNotifications = async ({
   institutionCode,
   notificationIds,
@@ -1541,8 +1540,10 @@ const retryFailedNotifications = async ({
 
       const meta = lockedDoc.deliveryMeta || {};
       const parentName =
-        `${parent.firstName || ""} ${parent.lastName || ""}`.trim() || "Parent";
-      const studentName = `${student.firstName || ""} ${student.lastName || ""}`.trim();
+        `${parent.firstName || ""} ${parent.lastName || ""}`.trim() ||
+        "Parent";
+      const studentName =
+        `${student.firstName || ""} ${student.lastName || ""}`.trim();
 
       if (lockedDoc.channel === "email") {
         const outcome = await sendEmailAlert({
@@ -1682,11 +1683,6 @@ const retryFailedNotifications = async ({
   return stats;
 };
 
-/**
- * Find active students eligible for a StudyMaterial based strictly on:
- * institutionCode, course, academicYear, semester, section, and enrolled Subject ObjectId.
- * Intentionally excludes department matching to support cross-department enrollment.
- */
 const findEligibleStudentsForStudyMaterial = async (material) => {
   if (!material || !material.subject) {
     return [];
@@ -1708,10 +1704,6 @@ const findEligibleStudentsForStudyMaterial = async (material) => {
 const buildStudyMaterialDedupeKey = (materialId, studentId) =>
   `study_material:${String(materialId)}:${String(studentId)}:in_app`;
 
-/**
- * Dispatch deduplicated in-app notifications to eligible students when a study material is uploaded.
- * Never throws, ensuring notification errors cannot corrupt or fail the uploaded material record.
- */
 const sendStudyMaterialNotifications = async ({
   material,
   teacher = null,
@@ -1737,7 +1729,6 @@ const sendStudyMaterialNotifications = async ({
       return summary;
     }
 
-    // Deduplicate student recipients in memory before DB check
     const uniqueStudentsMap = new Map();
     for (const student of eligibleStudents) {
       if (student && student._id) {
@@ -1896,10 +1887,7 @@ const sendExamScheduleNotifications = async ({
       })
         .select("_id")
         .lean(),
-
-      TeacherAssignment.find(query)
-        .select("teacher")
-        .lean(),
+      TeacherAssignment.find(query).select("teacher").lean(),
     ]);
 
     const parents = await Parent.find({
@@ -1934,14 +1922,7 @@ const sendExamScheduleNotifications = async ({
 
     const docs = [];
 
-    const add = (
-      id,
-      model,
-      heading,
-      text,
-      link,
-      relatedStudent = null
-    ) =>
+    const add = (id, model, heading, text, link, relatedStudent = null) =>
       docs.push({
         recipient: id,
         recipientModel: model,
@@ -1954,7 +1935,7 @@ const sendExamScheduleNotifications = async ({
         channel: "in_app",
         deliveryStatus: "sent",
         dedupeKey:
-          action === "UPDATED"
+          action === "updated"
             ? `exam:${exam._id}:${model}:${id}:updated:${revision}`
             : `exam:${exam._id}:${model}:${id}:${action}`,
         relatedExam: exam._id,
@@ -2018,10 +1999,7 @@ const sendExamScheduleNotifications = async ({
       }
     }
   } catch (error) {
-    console.error(
-      "Exam notification error:",
-      sanitizeErrorMessage(error)
-    );
+    console.error("Exam notification error:", sanitizeErrorMessage(error));
   }
 
   return summary;
@@ -2041,13 +2019,11 @@ const getExamStartDateTime = (exam) => {
   }
 
   const examDate = new Date(exam.examDate);
-
   if (Number.isNaN(examDate.getTime())) {
     return null;
   }
 
   const startTime = String(exam.startTime).trim();
-
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(startTime)) {
     return null;
   }
@@ -2067,10 +2043,7 @@ const getExamStartDateTime = (exam) => {
     return null;
   }
 
-  const examStart = new Date(
-    `${year}-${month}-${day}T${startTime}:00+05:30`
-  );
-
+  const examStart = new Date(`${year}-${month}-${day}T${startTime}:00+05:30`);
   if (Number.isNaN(examStart.getTime())) {
     return null;
   }
@@ -2080,11 +2053,9 @@ const getExamStartDateTime = (exam) => {
 
 const formatExamReminderDate = (value) => {
   const date = new Date(value);
-
   if (Number.isNaN(date.getTime())) {
     return "";
   }
-
   return date.toLocaleDateString("en-IN", {
     day: "2-digit",
     month: "short",
@@ -2117,7 +2088,6 @@ const dispatchDueExamReminders = async (
   }
 
   const reminderHours = Number(hoursAhead);
-
   if (!Number.isFinite(reminderHours) || reminderHours <= 0) {
     return {
       ...summary,
@@ -2134,23 +2104,15 @@ const dispatchDueExamReminders = async (
     const Teacher = require("../models/Teacher");
 
     const now = new Date();
-    const horizon = new Date(
-      now.getTime() + reminderHours * 60 * 60 * 1000
-    );
+    const horizon = new Date(now.getTime() + reminderHours * 60 * 60 * 1000);
     const searchStart = new Date(now.getTime() - 24 * 60 * 60 * 1000);
     const searchEnd = new Date(horizon.getTime() + 24 * 60 * 60 * 1000);
 
     const upcomingExams = await ExamSchedule.find({
       status: "Published",
-      examDate: {
-        $gte: searchStart,
-        $lte: searchEnd,
-      },
+      examDate: { $gte: searchStart, $lte: searchEnd },
     })
-      .sort({
-        examDate: 1,
-        startTime: 1,
-      })
+      .sort({ examDate: 1, startTime: 1 })
       .lean();
 
     summary.checkedExams = upcomingExams.length;
@@ -2158,11 +2120,7 @@ const dispatchDueExamReminders = async (
     for (const exam of upcomingExams) {
       try {
         const examStart = getExamStartDateTime(exam);
-
-        if (!examStart) {
-          continue;
-        }
-
+        if (!examStart) continue;
         if (
           examStart.getTime() <= now.getTime() ||
           examStart.getTime() > horizon.getTime()
@@ -2183,7 +2141,6 @@ const dispatchDueExamReminders = async (
 
         const subjectId = exam.subject?._id || exam.subject;
         const studentQuery = { ...cohortQuery };
-
         if (subjectId) {
           studentQuery.$or = [
             { selectedSubjects: subjectId },
@@ -2214,7 +2171,6 @@ const dispatchDueExamReminders = async (
           })
             .select("_id student notificationPreferences")
             .lean(),
-
           Teacher.find({
             _id: { $in: teacherIds },
             institutionCode: exactRegex(exam.institutionCode),
@@ -2228,27 +2184,19 @@ const dispatchDueExamReminders = async (
         const remainingMinutes = Math.ceil(
           (examStart.getTime() - Date.now()) / (60 * 1000)
         );
-
-        if (remainingMinutes <= 0) {
-          continue;
-        }
+        if (remainingMinutes <= 0) continue;
 
         const remainingHours = Math.floor(remainingMinutes / 60);
         const remainingMins = remainingMinutes % 60;
-
         const remainingText =
           remainingHours > 0
             ? `${remainingHours} hour(s) and ${remainingMins} minute(s)`
             : `${remainingMins} minute(s)`;
 
         const message =
-          `Reminder: ${exam.examName} for ` +
-          `${exam.subjectName} (${exam.subjectCode}) ` +
-          `is scheduled on ${displayDate} ` +
-          `from ${exam.startTime} to ${exam.endTime} IST ` +
-          `at ${exam.examHall}. ` +
-          `The examination starts in approximately ` +
-          `${remainingText}. ` +
+          `Reminder: ${exam.examName} for ${exam.subjectName} (${exam.subjectCode}) ` +
+          `is scheduled on ${displayDate} from ${exam.startTime} to ${exam.endTime} IST ` +
+          `at ${exam.examHall}. The examination starts in approximately ${remainingText}. ` +
           `Please report 15 minutes before the exam.`;
 
         const docs = [];
@@ -2273,9 +2221,7 @@ const dispatchDueExamReminders = async (
             type: "exam",
             channel: "in_app",
             deliveryStatus: "sent",
-            dedupeKey:
-              `exam_reminder:${exam._id}:` +
-              `${recipientModel}:${recipient}`,
+            dedupeKey: `exam_reminder:${exam._id}:${recipientModel}:${recipient}`,
             relatedExam: exam._id,
             relatedStudent,
             institutionCode: exam.institutionCode,
@@ -2305,10 +2251,7 @@ const dispatchDueExamReminders = async (
         }
 
         for (const parent of parents) {
-          if (parent.notificationPreferences?.inApp === false) {
-            continue;
-          }
-
+          if (parent.notificationPreferences?.inApp === false) continue;
           addReminder({
             recipient: parent._id,
             recipientModel: "Parent",
@@ -2346,16 +2289,9 @@ const dispatchDueExamReminders = async (
         for (const doc of docs) {
           try {
             await Notification.create(doc);
-
-            if (doc.recipientRole === "student") {
-              summary.studentsNotified += 1;
-            }
-            if (doc.recipientRole === "parent") {
-              summary.parentsNotified += 1;
-            }
-            if (doc.recipientRole === "teacher") {
-              summary.teachersNotified += 1;
-            }
+            if (doc.recipientRole === "student") summary.studentsNotified += 1;
+            if (doc.recipientRole === "parent") summary.parentsNotified += 1;
+            if (doc.recipientRole === "teacher") summary.teachersNotified += 1;
           } catch (error) {
             if (error?.code === 11000) {
               summary.skippedDuplicates += 1;
@@ -2377,35 +2313,10 @@ const dispatchDueExamReminders = async (
       }
     }
 
-    console.log("\n===================================");
-    console.log("EXAM REMINDER SCHEDULER");
-    console.log("===================================");
-    console.log(
-      `Last Checked       : ${new Date().toLocaleString("en-IN", {
-        timeZone: "Asia/Kolkata",
-      })}`
-    );
-    console.log(`Exams Checked      : ${summary.checkedExams}`);
-    console.log(`Eligible Exams     : ${summary.eligibleExams}`);
-    console.log(`Students Notified  : ${summary.studentsNotified}`);
-    console.log(`Parents Notified   : ${summary.parentsNotified}`);
-    console.log(`Teachers Notified  : ${summary.teachersNotified}`);
-    console.log(`Skipped Duplicates : ${summary.skippedDuplicates}`);
-    console.log(`Failed             : ${summary.failed}`);
-    console.log(
-      `Status             : ${
-        summary.failed === 0 ? "SUCCESS" : "COMPLETED WITH ERRORS"
-      }`
-    );
-    console.log("===================================\n");
-
     return summary;
   } catch (error) {
     summary.failed += 1;
-    console.error(
-      "Exam reminder dispatch error:",
-      sanitizeErrorMessage(error)
-    );
+    console.error("Exam reminder dispatch error:", sanitizeErrorMessage(error));
     return summary;
   } finally {
     examReminderRunning = false;
@@ -2418,17 +2329,14 @@ const startExamReminderScheduler = (
   intervalMs = EXAM_REMINDER_INTERVAL_MS
 ) => {
   if (reminderIntervalHandle) {
-    console.log("Exam reminder scheduler is already running.");
     return reminderIntervalHandle;
   }
 
   if (process.env.EXAM_REMINDERS_ENABLED === "false") {
-    console.log("Exam reminder scheduler is disabled.");
     return null;
   }
 
   const interval = Number(intervalMs);
-
   if (
     !Number.isFinite(interval) ||
     interval < 1000 ||
@@ -2436,9 +2344,6 @@ const startExamReminderScheduler = (
   ) {
     throw new Error("Invalid exam reminder scheduler interval.");
   }
-
-  console.log("Exam reminder scheduler started successfully.");
-  console.log(`Exam reminder interval: ${interval / 60000} minutes`);
 
   const runScheduler = () => {
     dispatchDueExamReminders().catch((error) => {
@@ -2458,7 +2363,6 @@ const stopExamReminderScheduler = () => {
   if (reminderIntervalHandle) {
     clearInterval(reminderIntervalHandle);
     reminderIntervalHandle = null;
-    console.log("Exam reminder scheduler stopped.");
   }
 };
 
@@ -2466,10 +2370,7 @@ const stopExamReminderScheduler = () => {
 // ACADEMIC EVENT NOTIFICATIONS - PHASE 2
 // ==========================================
 
-const sendAcademicEventNotifications = async (
-  event,
-  adminId = null
-) => {
+const sendAcademicEventNotifications = async (event, adminId = null) => {
   if (
     !event?._id ||
     !event.institutionCode ||
@@ -2484,12 +2385,7 @@ const sendAcademicEventNotifications = async (
       status: "Active",
     };
 
-    for (const field of [
-      "course",
-      "academicYear",
-      "semester",
-      "section",
-    ]) {
+    for (const field of ["course", "academicYear", "semester", "section"]) {
       if (event[field]) {
         query[field] = exactRegex(event[field]);
       }
@@ -2499,9 +2395,7 @@ const sendAcademicEventNotifications = async (
       return;
     }
 
-    const students = await Student.find(query)
-      .select("_id")
-      .lean();
+    const students = await Student.find(query).select("_id").lean();
 
     const date = new Date(event.startDate).toLocaleDateString("en-IN", {
       day: "2-digit",
@@ -2604,12 +2498,14 @@ const findEligibleTeachersForStudent = async (student) => {
     } else if (assignedSubject && assignment.department) {
       matches =
         selectedSubjectIds.has(String(assignedSubject._id)) ||
-        normalizeLower(student.department) === normalizeLower(assignment.department);
+        normalizeLower(student.department) ===
+          normalizeLower(assignment.department);
     } else if (assignedSubject) {
       matches = selectedSubjectIds.has(String(assignedSubject._id));
     } else if (assignment.department) {
       matches =
-        normalizeLower(student.department) === normalizeLower(assignment.department);
+        normalizeLower(student.department) ===
+        normalizeLower(assignment.department);
     } else {
       matches = true;
     }
@@ -2836,7 +2732,6 @@ const sendLeaveDecisionNotifications = async ({
     const title = `Leave Request ${leave.status}`;
     const message = `Leave request ${leave.leaveId} (${leave.leaveType}) for ${dateRange} (${leave.totalDays} day(s)) was ${leave.status} by ${reviewerName}.${remarksText}`;
 
-    // 1. In-app notification for Student
     try {
       await Notification.create({
         recipient: student._id,
@@ -2872,7 +2767,6 @@ const sendLeaveDecisionNotifications = async ({
       }
     }
 
-    // 2. Notify active linked Parents respecting notificationPreferences
     const parents = await Parent.find({
       student: student._id,
       institutionCode: exactRegex(leave.institutionCode),
@@ -2888,10 +2782,10 @@ const sendLeaveDecisionNotifications = async ({
 
     for (const parent of parents) {
       const parentName =
-        `${parent.firstName || ""} ${parent.lastName || ""}`.trim() || "Parent";
+        `${parent.firstName || ""} ${parent.lastName || ""}`.trim() ||
+        "Parent";
       const prefs = parent.notificationPreferences || {};
 
-      // 2a. Parent In-App
       if (prefs.inApp !== false) {
         try {
           await Notification.create({
@@ -2925,7 +2819,6 @@ const sendLeaveDecisionNotifications = async ({
         summary.skippedPreferences += 1;
       }
 
-      // 2b. Parent Email
       const emailDedupeKey = `leave_decision:${leave._id}:${leave.status}:Parent:${parent._id}:email`;
       if (
         prefs.email !== false &&
@@ -2954,13 +2847,14 @@ const sendLeaveDecisionNotifications = async ({
             });
 
             try {
-              const { emailSubject, text, html } = buildLeaveDecisionEmailContent({
-                recipientName: parentName,
-                studentName,
-                studentId: student.studentId,
-                leave,
-                reviewerName,
-              });
+              const { emailSubject, text, html } =
+                buildLeaveDecisionEmailContent({
+                  recipientName: parentName,
+                  studentName,
+                  studentId: student.studentId,
+                  leave,
+                  reviewerName,
+                });
 
               await transporter.sendMail({
                 from: `"CampusConnect AI" <${fromEmail}>`,
@@ -2993,7 +2887,6 @@ const sendLeaveDecisionNotifications = async ({
         summary.skippedPreferences += 1;
       }
 
-      // 2c. Parent SMS
       const smsDedupeKey = `leave_decision:${leave._id}:${leave.status}:Parent:${parent._id}:sms`;
       if (
         prefs.sms !== false &&
@@ -3039,8 +2932,10 @@ const sendLeaveDecisionNotifications = async ({
               await updateDeliveryRecord(reserved._id, {
                 deliveryStatus: outcome.status || "accepted",
                 "deliveryMeta.provider": outcome.provider || "sms",
-                "deliveryMeta.providerMessageId": outcome.providerMessageId || "",
-                "deliveryMeta.providerStatus": outcome.providerStatus || "queued",
+                "deliveryMeta.providerMessageId":
+                  outcome.providerMessageId || "",
+                "deliveryMeta.providerStatus":
+                  outcome.providerStatus || "queued",
                 "deliveryMeta.attempts": 1,
                 "deliveryMeta.acceptedAt": new Date(),
               });
@@ -3072,6 +2967,335 @@ const sendLeaveDecisionNotifications = async ({
   return summary;
 };
 
+// ==========================================
+// ASSIGNMENT SUBMISSION & EVALUATION ALERTS
+// ==========================================
+
+const createNotificationSafe = async (doc) => {
+  try {
+    if (doc.dedupeKey) {
+      const exists = await Notification.exists({ dedupeKey: doc.dedupeKey });
+      if (exists) {
+        return { created: false, duplicate: true };
+      }
+    }
+    const created = await Notification.create(doc);
+    return { created: true, duplicate: false, doc: created };
+  } catch (err) {
+    if (err?.code === 11000) {
+      return { created: false, duplicate: true };
+    }
+    console.error("Assignment notification error:", sanitizeErrorMessage(err));
+    return { created: false, duplicate: false };
+  }
+};
+
+const sendAssignmentCreatedNotifications = async ({
+  assignment,
+  students = [],
+  teacher = null,
+} = {}) => {
+  const summary = { sent: 0, skippedDuplicates: 0 };
+  if (!assignment?._id || !Array.isArray(students) || !students.length) {
+    return summary;
+  }
+
+  const dueLabel = assignment.submissionDeadline
+    ? new Date(assignment.submissionDeadline).toLocaleDateString("en-IN", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        timeZone: "Asia/Kolkata",
+      })
+    : "soon";
+
+  const seenIds = new Set();
+  for (const student of students) {
+    if (!student?._id) continue;
+    const sId = String(student._id);
+    if (seenIds.has(sId)) continue;
+    seenIds.add(sId);
+
+    const outcome = await createNotificationSafe({
+      recipient: student._id,
+      recipientModel: "Student",
+      recipientRole: "student",
+      sender: teacher?._id || assignment.teacher || null,
+      senderModel: teacher?._id || assignment.teacher ? "Teacher" : "System",
+      title: `New Assignment: ${assignment.title}`,
+      message: `Assignment "${assignment.title}" for ${assignment.subject} is due on ${dueLabel}.`,
+      type: "assignment",
+      channel: "in_app",
+      deliveryStatus: "sent",
+      dedupeKey: `assignment_created:${assignment._id}:Student:${sId}:in_app`,
+      relatedStudent: student._id,
+      relatedAssignment: assignment._id,
+      link: `/student/dashboard/assignments/${assignment._id}`,
+      institutionCode: String(assignment.institutionCode || "")
+        .trim()
+        .toUpperCase(),
+      priority: "medium",
+      deliveryMeta: {
+        subject: assignment.subject || "",
+        course: assignment.course || "",
+        section: assignment.section || "",
+        sentAt: new Date(),
+      },
+    });
+    if (outcome.created) summary.sent += 1;
+    if (outcome.duplicate) summary.skippedDuplicates += 1;
+  }
+
+  return summary;
+};
+
+const sendAssignmentSubmittedNotification = async ({
+  assignment,
+  submission,
+  student,
+} = {}) => {
+  if (
+    !assignment?._id ||
+    !assignment.teacher ||
+    !submission?._id ||
+    !student?._id
+  ) {
+    return { sent: false };
+  }
+
+  const studentName =
+    `${student.firstName || ""} ${student.lastName || ""}`.trim() ||
+    student.studentId;
+  const submittedTime = new Date(
+    submission.submittedAt || Date.now()
+  ).toLocaleString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "Asia/Kolkata",
+  });
+  const rev = Number(submission.resubmissionCount || 0);
+  const lateNote = submission.lateSubmission ? " (Late Submission)" : "";
+
+  const outcome = await createNotificationSafe({
+    recipient: assignment.teacher,
+    recipientModel: "Teacher",
+    recipientRole: "teacher",
+    sender: student._id,
+    senderModel: "Student",
+    title: `${rev > 0 ? "Resubmitted" : "New"} Assignment Submission`,
+    message: `${studentName} (${student.studentId}) submitted "${assignment.title}" (${assignment.subject}) on ${submittedTime}${lateNote}.`,
+    type: "assignment",
+    channel: "in_app",
+    deliveryStatus: "sent",
+    dedupeKey: `assignment_submitted:${submission._id}:rev${rev}:Teacher:${assignment.teacher}:in_app`,
+    relatedStudent: student._id,
+    relatedAssignment: assignment._id,
+    link: "/teacher/dashboard/assignments",
+    institutionCode: String(assignment.institutionCode || "")
+      .trim()
+      .toUpperCase(),
+    priority: submission.lateSubmission ? "high" : "medium",
+    deliveryMeta: {
+      subject: assignment.subject || "",
+      course: assignment.course || "",
+      section: assignment.section || "",
+      sentAt: new Date(),
+    },
+  });
+
+  return { sent: outcome.created, duplicate: outcome.duplicate };
+};
+
+const sendAssignmentEvaluatedNotifications = async ({
+  assignment,
+  submission,
+  student,
+  teacher = null,
+} = {}) => {
+  const summary = {
+    studentNotified: false,
+    parentsInApp: 0,
+    parentsEmail: 0,
+    skippedDuplicates: 0,
+    skippedPreferences: 0,
+  };
+
+  if (!assignment?._id || !submission?._id || !student?._id) {
+    return summary;
+  }
+
+  const studentName =
+    `${student.firstName || ""} ${student.lastName || ""}`.trim() ||
+    student.studentId;
+  const maxMarks = assignment.maxMarks || submission.maxMarks || 100;
+  const hasFeedback = Boolean(
+    String(submission.teacherRemarks || submission.feedback || "").trim()
+  );
+  const feedbackNote = hasFeedback
+    ? " Teacher feedback is available."
+    : "";
+  const gradeLabel = submission.grade ? ` (Grade ${submission.grade})` : "";
+  const evalRevision = submission.evaluatedAt
+    ? new Date(submission.evaluatedAt).getTime()
+    : Date.now();
+
+  const stuOutcome = await createNotificationSafe({
+    recipient: student._id,
+    recipientModel: "Student",
+    recipientRole: "student",
+    sender: teacher?._id || assignment.teacher || null,
+    senderModel: "Teacher",
+    title: `Assignment Evaluated: ${assignment.title}`,
+    message: `Your submission for "${assignment.title}" (${assignment.subject}) was evaluated: ${submission.marks}/${maxMarks}${gradeLabel}.${feedbackNote}`,
+    type: "assignment",
+    channel: "in_app",
+    deliveryStatus: "sent",
+    dedupeKey: `assignment_evaluated:${submission._id}:${evalRevision}:Student:${student._id}:in_app`,
+    relatedStudent: student._id,
+    relatedAssignment: assignment._id,
+    link: `/student/dashboard/assignments/${assignment._id}`,
+    institutionCode: String(assignment.institutionCode || "")
+      .trim()
+      .toUpperCase(),
+    priority: "high",
+    deliveryMeta: {
+      subject: assignment.subject || "",
+      course: assignment.course || "",
+      section: assignment.section || "",
+      remarks: String(submission.teacherRemarks || "").slice(0, 200),
+      sentAt: new Date(),
+    },
+  });
+
+  if (stuOutcome.created) summary.studentNotified = true;
+  if (stuOutcome.duplicate) summary.skippedDuplicates += 1;
+
+  const parents = await Parent.find({
+    student: student._id,
+    institutionCode: exactRegex(assignment.institutionCode),
+    status: "Active",
+  })
+    .select("firstName lastName email notificationPreferences")
+    .lean();
+
+  const fromEmail =
+    process.env.SMTP_USER ||
+    process.env.EMAIL_USER ||
+    "no-reply@campusconnect.ai";
+
+  for (const parent of parents) {
+    const prefs = parent.notificationPreferences || {};
+    const parentName =
+      `${parent.firstName || ""} ${parent.lastName || ""}`.trim() || "Parent";
+
+    if (prefs.inApp !== false) {
+      const pOutcome = await createNotificationSafe({
+        recipient: parent._id,
+        recipientModel: "Parent",
+        recipientRole: "parent",
+        sender: teacher?._id || assignment.teacher || null,
+        senderModel: "Teacher",
+        title: `Assignment Evaluated: ${assignment.title}`,
+        message: `${studentName} scored ${submission.marks}/${maxMarks}${gradeLabel} in "${assignment.title}" (${assignment.subject}).${feedbackNote}`,
+        type: "assignment",
+        channel: "in_app",
+        deliveryStatus: "sent",
+        dedupeKey: `assignment_evaluated:${submission._id}:${evalRevision}:Parent:${parent._id}:in_app`,
+        relatedStudent: student._id,
+        relatedAssignment: assignment._id,
+        link: "/parent/dashboard/ai-progress",
+        institutionCode: String(assignment.institutionCode || "")
+          .trim()
+          .toUpperCase(),
+        priority: "medium",
+        deliveryMeta: {
+          subject: assignment.subject || "",
+          course: assignment.course || "",
+          section: assignment.section || "",
+          sentAt: new Date(),
+        },
+      });
+      if (pOutcome.created) summary.parentsInApp += 1;
+      if (pOutcome.duplicate) summary.skippedDuplicates += 1;
+    } else {
+      summary.skippedPreferences += 1;
+    }
+
+    if (
+      prefs.email !== false &&
+      process.env.EMAIL_ENABLED !== "false" &&
+      parent.email
+    ) {
+      const transporter = getMailTransporter();
+      if (transporter) {
+        const emailDedupeKey = `assignment_evaluated:${submission._id}:${evalRevision}:Parent:${parent._id}:email`;
+        const emailExists = await Notification.exists({
+          dedupeKey: emailDedupeKey,
+        });
+        if (!emailExists) {
+          try {
+            const reserved = await Notification.create({
+              recipient: parent._id,
+              recipientModel: "Parent",
+              recipientRole: "parent",
+              sender: teacher?._id || assignment.teacher || null,
+              senderModel: "Teacher",
+              title: `Assignment Evaluated: ${assignment.title}`,
+              message: `${studentName} scored ${submission.marks}/${maxMarks}${gradeLabel} in "${assignment.title}" (${assignment.subject}).${feedbackNote}`,
+              type: "assignment",
+              channel: "email",
+              deliveryStatus: "pending",
+              dedupeKey: emailDedupeKey,
+              relatedStudent: student._id,
+              relatedAssignment: assignment._id,
+              institutionCode: String(assignment.institutionCode || "")
+                .trim()
+                .toUpperCase(),
+              priority: "medium",
+            });
+
+            await transporter.sendMail({
+              from: `"CampusConnect AI" <${fromEmail}>`,
+              to: parent.email,
+              subject: `CampusConnect AI · Assignment Evaluated: ${studentName} (${assignment.title})`,
+              text: [
+                `Dear ${parentName},`,
+                "",
+                `${studentName}'s assignment "${assignment.title}" (${assignment.subject}) has been evaluated.`,
+                `Score: ${submission.marks} / ${maxMarks}${gradeLabel}`,
+                hasFeedback ? `Feedback: ${submission.teacherRemarks}` : null,
+                "",
+                "Log in to the CampusConnect AI Parent Portal for complete academic details.",
+              ]
+                .filter((line) => line !== null)
+                .join("\n"),
+            });
+
+            await updateDeliveryRecord(reserved._id, {
+              deliveryStatus: "sent",
+              "deliveryMeta.attempts": 1,
+              "deliveryMeta.sentAt": new Date(),
+            });
+            summary.parentsEmail += 1;
+          } catch (emailErr) {
+            console.error(
+              "Parent assignment evaluation email error:",
+              sanitizeErrorMessage(emailErr)
+            );
+          }
+        }
+      }
+    } else if (prefs.email === false) {
+      summary.skippedPreferences += 1;
+    }
+  }
+
+  return summary;
+};
+
 // Existing notification service object
 const notificationService = {
   createNotification: async (notificationData) => {
@@ -3083,7 +3307,12 @@ const notificationService = {
     }
   },
 
-  sendAbsenceNotification: async (parent, student, absenceDate, subject = "Class") => {
+  sendAbsenceNotification: async (
+    parent,
+    student,
+    absenceDate,
+    subject = "Class"
+  ) => {
     return Notification.create({
       recipient: parent._id,
       recipientModel: "Parent",
@@ -3132,7 +3361,12 @@ const notificationService = {
     });
   },
 
-  sendPerformanceDeclineNotification: async (parent, student, previous, current) => {
+  sendPerformanceDeclineNotification: async (
+    parent,
+    student,
+    previous,
+    current
+  ) => {
     return Notification.create({
       recipient: parent._id,
       recipientModel: "Parent",
@@ -3164,7 +3398,12 @@ const notificationService = {
     });
   },
 
-  sendAnnouncement: async (recipients, title, message, type = "announcement") => {
+  sendAnnouncement: async (
+    recipients,
+    title,
+    message,
+    type = "announcement"
+  ) => {
     const notifications = [];
 
     for (const recipient of recipients) {
@@ -3227,20 +3466,21 @@ const notificationService = {
   processTextbeeStatusWebhook,
   processPlivoStatusWebhook,
 
-  // Phase 2 - Academic Calendar & Exams
   sendExamScheduleNotifications,
   sendAcademicEventNotifications,
 
-  // Automatic Examination Reminders
   getExamStartDateTime,
   dispatchDueExamReminders,
   startExamReminderScheduler,
   stopExamReminderScheduler,
 
-  // Phase 3 - Leave Management Notifications
   findEligibleTeachersForStudent,
   sendLeaveSubmittedNotifications,
   sendLeaveDecisionNotifications,
+
+  sendAssignmentCreatedNotifications,
+  sendAssignmentSubmittedNotification,
+  sendAssignmentEvaluatedNotifications,
 };
 
 module.exports = notificationService;

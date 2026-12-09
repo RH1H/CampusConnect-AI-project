@@ -12,19 +12,21 @@ const STATUS_TO_VARIANT = {
   graded: "success",
   completed: "success",
   low: "success",
+  active: "success",
   read: "neutral",
   submitted: "primary",
   in_progress: "primary",
   stable: "primary",
   pending: "warning",
+  "pending evaluation": "warning",
   late: "warning",
+  "late submission": "warning",
   medium: "warning",
   unread: "warning",
   "not submitted": "neutral",
   absent: "danger",
   overdue: "danger",
   high: "danger",
-  active: "success",
 };
 
 export function StatusBadge({ label, variant, className = "" }) {

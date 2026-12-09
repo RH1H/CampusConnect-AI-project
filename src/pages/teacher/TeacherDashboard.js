@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
@@ -7,6 +6,7 @@ import {
   CalendarDays,
   CalendarRange,
   ClipboardCheck,
+  Clock,
   FileCheck,
   FileText,
   FolderOpen,
@@ -52,6 +52,7 @@ const ROUTE_TITLES = [
   { path: "/teacher/dashboard/reports", title: "Reports" },
   { path: "/teacher/dashboard/ai-analytics", title: "AI Analytics" },
   { path: "/teacher/dashboard/messages", title: "Messages" },
+  { path: "/teacher/dashboard/meetings", title: "Meetings" },
   { path: "/teacher/dashboard/profile", title: "My Profile" },
   { path: "/teacher/dashboard/settings", title: "Settings" },
   { path: "/teacher/dashboard", title: "Dashboard" },
@@ -72,6 +73,7 @@ function TeacherDashboard() {
   const [assignedClasses, setAssignedClasses] = useState([]);
   const [students, setStudents] = useState([]);
   const [assignments, setAssignments] = useState([]);
+  const [assignmentSummary, setAssignmentSummary] = useState(null);
   const [announcements, setAnnouncements] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
 
@@ -118,6 +120,7 @@ function TeacherDashboard() {
       assignmentsRes.value?.success
     ) {
       setAssignments(extractArray(assignmentsRes.value, "assignments"));
+      setAssignmentSummary(assignmentsRes.value.summary || null);
     }
     if (
       announcementsRes.status === "fulfilled" &&
@@ -192,6 +195,38 @@ function TeacherDashboard() {
   const activeAnnouncements = demoMode
     ? DEMO_TEACHER_ANNOUNCEMENTS
     : announcements;
+
+  const activeAssignmentSummary = useMemo(() => {
+    if (!demoMode && assignmentSummary) {
+      return assignmentSummary;
+    }
+    return activeAssignments.reduce(
+      (acc, a) => {
+        const st = a.stats || {};
+        acc.totalAssignments += 1;
+        if (String(a.status || "").toLowerCase() === "active") {
+          acc.activeAssignments += 1;
+        }
+        acc.totalSubmissions += Number(
+          st.submittedCount ?? a.submissionCount ?? 0
+        );
+        acc.pendingEvaluations += Number(
+          st.pendingEvaluationCount ?? a.pendingEvaluationCount ?? 0
+        );
+        acc.reviewedSubmissions += Number(
+          st.reviewedCount ?? a.reviewedCount ?? 0
+        );
+        return acc;
+      },
+      {
+        totalAssignments: 0,
+        activeAssignments: 0,
+        totalSubmissions: 0,
+        pendingEvaluations: 0,
+        reviewedSubmissions: 0,
+      }
+    );
+  }, [activeAssignments, assignmentSummary, demoMode]);
 
   const activeUnread = useMemo(() => {
     if (demoMode) {
@@ -283,6 +318,11 @@ function TeacherDashboard() {
         to: "/teacher/dashboard/messages",
         icon: MessageSquare,
       },
+      {
+        label: "Meetings",
+        to: "/teacher/dashboard/meetings",
+        icon: Clock,
+      },
     ],
     [activeAssignments.length, activeClasses.length, activeStudents.length]
   );
@@ -360,6 +400,7 @@ function TeacherDashboard() {
     assignedClasses: activeClasses,
     students: activeStudents,
     assignments: activeAssignments,
+    assignmentSummary: activeAssignmentSummary,
     announcements: activeAnnouncements,
     timetable: demoMode ? DEMO_TEACHER_TIMETABLE : [],
     riskAssessments: demoMode ? DEMO_TEACHER_RISK_ASSESSMENTS : [],
