@@ -1,6 +1,18 @@
 
-import { useState, useEffect, useCallback, useMemo } from "react";
-import { Outlet, useLocation, useNavigate } from "react-router-dom";
+import {
+  useState,
+  useEffect,
+  useCallback,
+  useMemo,
+  useRef,
+} from "react";
+
+import {
+  Outlet,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
+
 import {
   Bell,
   BookOpen,
@@ -19,7 +31,12 @@ import {
 } from "lucide-react";
 
 import DashboardLayout from "../../components/layout/DashboardLayout";
-import { ErrorState, LoadingState } from "../../components/ui/StateViews";
+
+import {
+  ErrorState,
+  LoadingState,
+} from "../../components/ui/StateViews";
+
 import studentService, {
   clearStudentSession,
   extractArray,
@@ -27,6 +44,7 @@ import studentService, {
   resolveUploadUrl,
   setStoredStudentData,
 } from "../../services/studentService";
+
 import {
   DEMO_STUDENT_ASSIGNMENTS,
   DEMO_STUDENT_ATTENDANCE_RECORDS,
@@ -37,171 +55,529 @@ import {
   DEMO_STUDENT_TIMETABLE,
 } from "../../data/demo/studentDemoData";
 
+// ==========================================
+// ROUTE TITLES
+// ==========================================
+
 const ROUTE_TITLES = [
-  { path: "/student/dashboard/ai-learning", title: "AI Learning Assistant" },
-  { path: "/student/dashboard/attendance", title: "Attendance" },
-  { path: "/student/dashboard/leave-management", title: "Leave Management" },
-  { path: "/student/dashboard/subjects", title: "My Subjects" },
-  { path: "/student/dashboard/study-materials", title: "Study Materials" },
-  { path: "/student/dashboard/assignments/", title: "Assignment Details" },
-  { path: "/student/dashboard/assignments", title: "Assignments" },
-  { path: "/student/dashboard/academic-calendar", title: "Academic Calendar" },
-  { path: "/student/dashboard/timetable", title: "Timetable" },
-  { path: "/student/dashboard/examinations", title: "Examinations" },
-  { path: "/student/dashboard/ai-progress", title: "AI Progress" },
-  { path: "/student/dashboard/notifications", title: "Notifications" },
-  { path: "/student/dashboard/messages", title: "Messages" },
-  { path: "/student/dashboard/settings", title: "Settings" },
-  { path: "/student/dashboard", title: "Dashboard" },
+  {
+    path: "/student/dashboard/ai-learning",
+    title: "AI Learning Assistant",
+  },
+  {
+    path: "/student/dashboard/attendance",
+    title: "Attendance",
+  },
+  {
+    path: "/student/dashboard/leave-management",
+    title: "Leave Management",
+  },
+  {
+    path: "/student/dashboard/subjects",
+    title: "My Subjects",
+  },
+  {
+    path: "/student/dashboard/study-materials",
+    title: "Study Materials",
+  },
+  {
+    path: "/student/dashboard/assignments/",
+    title: "Assignment Details",
+  },
+  {
+    path: "/student/dashboard/assignments",
+    title: "Assignments",
+  },
+  {
+    path: "/student/dashboard/academic-calendar",
+    title: "Academic Calendar",
+  },
+  {
+    path: "/student/dashboard/timetable",
+    title: "Timetable",
+  },
+  {
+    path: "/student/dashboard/examinations",
+    title: "Examinations",
+  },
+  {
+    path: "/student/dashboard/ai-progress",
+    title: "AI Progress",
+  },
+  {
+    path: "/student/dashboard/notifications",
+    title: "Notifications",
+  },
+  {
+    path: "/student/dashboard/messages",
+    title: "Messages",
+  },
+  {
+    path: "/student/dashboard/settings",
+    title: "Settings",
+  },
+  {
+    path: "/student/dashboard",
+    title: "Dashboard",
+  },
 ];
+
+// ==========================================
+// STUDENT DASHBOARD
+// ==========================================
 
 function StudentDashboard() {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const [demoMode, setDemoMode] = useState(
-    () => sessionStorage.getItem("studentDemoMode") === "true"
-  );
+  // ========================================
+  // STABLE NAVIGATION REFERENCE
+  // ========================================
 
-  const [student, setStudent] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const navigateRef = useRef(navigate);
 
-  const [selectedSubjectIds, setSelectedSubjectIds] = useState([]);
-  const [assignments, setAssignments] = useState([]);
-  const [results, setResults] = useState([]);
-  const [attendanceRecords, setAttendanceRecords] = useState([]);
-  const [attendanceSummary, setAttendanceSummary] = useState(null);
-  const [unreadNotifications, setUnreadNotifications] = useState(0);
-
-  const [dataLoading, setDataLoading] = useState(false);
-
-  const handleLogout = useCallback(() => {
-    clearStudentSession();
-    sessionStorage.removeItem("studentDemoMode");
-    navigate("/student/login", { replace: true });
+  useEffect(() => {
+    navigateRef.current = navigate;
   }, [navigate]);
 
-  const toggleDemoMode = useCallback(() => {
-    setDemoMode((prev) => {
-      const next = !prev;
-      sessionStorage.setItem("studentDemoMode", String(next));
-      return next;
+  // ========================================
+  // DEMO MODE
+  // ========================================
+
+  const [demoMode, setDemoMode] = useState(
+    () =>
+      sessionStorage.getItem("studentDemoMode") ===
+      "true"
+  );
+
+  // ========================================
+  // PROFILE STATE
+  // ========================================
+
+  const [student, setStudent] = useState(null);
+
+  const [profileLoading, setProfileLoading] =
+    useState(true);
+
+  const [error, setError] = useState("");
+
+  // ========================================
+  // ACADEMIC DATA STATE
+  // ========================================
+
+  const [selectedSubjectIds, setSelectedSubjectIds] =
+    useState([]);
+
+  const [assignments, setAssignments] = useState([]);
+
+  const [results, setResults] = useState([]);
+
+  const [attendanceRecords, setAttendanceRecords] =
+    useState([]);
+
+  const [attendanceSummary, setAttendanceSummary] =
+    useState(null);
+
+  const [unreadNotifications, setUnreadNotifications] =
+    useState(0);
+
+  const [dataLoading, setDataLoading] =
+    useState(false);
+
+  // Prevent duplicate requests
+
+  const profileRequestRef = useRef(null);
+  const summaryRequestRef = useRef(null);
+
+  // Prevent stale requests from updating state
+  // after logout or component unmount.
+
+  const mountedRef = useRef(false);
+  const sessionActiveRef = useRef(true);
+
+  // ========================================
+  // LOGOUT
+  // ========================================
+
+  const handleLogout = useCallback(() => {
+    sessionActiveRef.current = false;
+
+    clearStudentSession();
+
+    sessionStorage.removeItem("studentDemoMode");
+
+    navigateRef.current("/student/login", {
+      replace: true,
     });
   }, []);
 
-  const loadAcademicSummary = useCallback(async () => {
-    setDataLoading(true);
-    try {
-      const [
-        subjectsRes,
-        assignmentsRes,
-        resultsRes,
-        attendanceRes,
-        unreadRes,
-      ] = await Promise.allSettled([
-        studentService.getSubjects(),
-        studentService.getAssignments(),
-        studentService.getResults(),
-        studentService.getAttendance(),
-        studentService.getUnreadNotificationCount(),
-      ]);
+  // ========================================
+  // TOGGLE DEMO MODE
+  // ========================================
 
-      if (subjectsRes.status === "fulfilled" && subjectsRes.value?.success) {
-        setSelectedSubjectIds(subjectsRes.value.selectedSubjectIds || []);
-      }
+  const toggleDemoMode = useCallback(() => {
+    setDemoMode((previousMode) => {
+      const nextMode = !previousMode;
 
-      if (assignmentsRes.status === "fulfilled" && assignmentsRes.value?.success) {
-        setAssignments(extractArray(assignmentsRes.value, "assignments"));
-      }
+      sessionStorage.setItem(
+        "studentDemoMode",
+        String(nextMode)
+      );
 
-      if (resultsRes.status === "fulfilled" && resultsRes.value?.success) {
-        setResults(extractArray(resultsRes.value, "results"));
-      }
-
-      if (attendanceRes.status === "fulfilled" && attendanceRes.value?.success) {
-        setAttendanceRecords(extractArray(attendanceRes.value, "records"));
-        setAttendanceSummary(attendanceRes.value.summary || null);
-      }
-
-      if (unreadRes.status === "fulfilled" && unreadRes.value?.success) {
-        const count =
-          unreadRes.value.unreadCount ?? unreadRes.value.count ?? 0;
-        setUnreadNotifications(Number(count) || 0);
-      }
-    } finally {
-      setDataLoading(false);
-    }
+      return nextMode;
+    });
   }, []);
 
-  const fetchProfile = useCallback(async () => {
-    const token = getStudentToken();
-    if (!token) {
-      navigate("/student/login", { replace: true });
-      return;
+  // ========================================
+  // LOAD ACADEMIC SUMMARY
+  // ========================================
+
+  const loadAcademicSummary = useCallback(() => {
+    // Reuse an existing request instead of
+    // starting duplicate API calls.
+
+    if (summaryRequestRef.current) {
+      return summaryRequestRef.current;
     }
 
-    setLoading(true);
+    if (
+      !mountedRef.current ||
+      !sessionActiveRef.current ||
+      !getStudentToken()
+    ) {
+      return Promise.resolve();
+    }
+
+    setDataLoading(true);
+
+    const request = Promise.resolve()
+      .then(async () => {
+        const [
+          subjectsRes,
+          assignmentsRes,
+          resultsRes,
+          attendanceRes,
+          unreadRes,
+        ] = await Promise.allSettled([
+          studentService.getSubjects(),
+          studentService.getAssignments(),
+          studentService.getResults(),
+          studentService.getAttendance(),
+          studentService.getUnreadNotificationCount(),
+        ]);
+
+        if (
+          !mountedRef.current ||
+          !sessionActiveRef.current
+        ) {
+          return;
+        }
+
+        // ==================================
+        // SUBJECTS
+        // ==================================
+
+        if (
+          subjectsRes.status === "fulfilled" &&
+          subjectsRes.value?.success
+        ) {
+          setSelectedSubjectIds(
+            subjectsRes.value.selectedSubjectIds || []
+          );
+        }
+
+        // ==================================
+        // ASSIGNMENTS
+        // ==================================
+
+        if (
+          assignmentsRes.status === "fulfilled" &&
+          assignmentsRes.value?.success
+        ) {
+          setAssignments(
+            extractArray(
+              assignmentsRes.value,
+              "assignments"
+            )
+          );
+        }
+
+        // ==================================
+        // EXAMINATION RESULTS
+        // ==================================
+
+        if (
+          resultsRes.status === "fulfilled" &&
+          resultsRes.value?.success
+        ) {
+          setResults(
+            extractArray(resultsRes.value, "results")
+          );
+        }
+
+        // ==================================
+        // ATTENDANCE
+        // ==================================
+
+        if (
+          attendanceRes.status === "fulfilled" &&
+          attendanceRes.value?.success
+        ) {
+          setAttendanceRecords(
+            extractArray(
+              attendanceRes.value,
+              "records"
+            )
+          );
+
+          setAttendanceSummary(
+            attendanceRes.value.summary || null
+          );
+        }
+
+        // ==================================
+        // NOTIFICATIONS
+        // ==================================
+
+        if (
+          unreadRes.status === "fulfilled" &&
+          unreadRes.value?.success
+        ) {
+          const count =
+            unreadRes.value.unreadCount ??
+            unreadRes.value.count ??
+            0;
+
+          setUnreadNotifications(Number(count) || 0);
+        }
+
+        // Log individual failed requests without
+        // replacing the entire dashboard.
+
+        const responses = [
+          subjectsRes,
+          assignmentsRes,
+          resultsRes,
+          attendanceRes,
+          unreadRes,
+        ];
+
+        const requestNames = [
+          "Subjects",
+          "Assignments",
+          "Results",
+          "Attendance",
+          "Notifications",
+        ];
+
+        responses.forEach((response, index) => {
+          if (response.status === "rejected") {
+            console.warn(
+              `Unable to load ${requestNames[index]}:`,
+              response.reason?.message ||
+                "Request failed"
+            );
+          }
+        });
+      })
+      .catch((err) => {
+        console.error(
+          "Academic summary loading error:",
+          err?.message || "Unknown error"
+        );
+      })
+      .finally(() => {
+        summaryRequestRef.current = null;
+
+        if (
+          mountedRef.current &&
+          sessionActiveRef.current
+        ) {
+          setDataLoading(false);
+        }
+      });
+
+    summaryRequestRef.current = request;
+
+    return request;
+  }, []);
+
+  // ========================================
+  // FETCH STUDENT PROFILE
+  // ========================================
+
+  const fetchProfile = useCallback(() => {
+    // Prevent duplicate profile requests.
+
+    if (profileRequestRef.current) {
+      return profileRequestRef.current;
+    }
+
+    const token = getStudentToken();
+
+    if (!token) {
+      handleLogout();
+      return Promise.resolve();
+    }
+
+    setProfileLoading(true);
     setError("");
 
-    try {
-      const res = await studentService.getProfile();
-      if (res?.success && res?.student) {
-        const profileWithRole = { ...res.student, role: "student" };
-        setStudent(profileWithRole);
-        setStoredStudentData(profileWithRole);
-        await loadAcademicSummary();
-      } else {
-        setError(res?.message || "Unable to load student profile.");
-      }
-    } catch (err) {
-      if (err.response?.status === 401 || err.response?.status === 403) {
-        handleLogout();
-        return;
-      }
-      setError(
-        err.response?.data?.message ||
-          "Unable to connect to the server. Please try again."
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [handleLogout, loadAcademicSummary, navigate]);
+    const request = Promise.resolve()
+      .then(async () => {
+        const response =
+          await studentService.getProfile();
+
+        if (
+          !mountedRef.current ||
+          !sessionActiveRef.current
+        ) {
+          return;
+        }
+
+        if (response?.success && response?.student) {
+          const profileWithRole = {
+            ...response.student,
+            role: "student",
+          };
+
+          setStudent(profileWithRole);
+
+          setStoredStudentData(profileWithRole);
+
+          // Stop profile loading immediately.
+          // Academic requests continue independently.
+
+          setProfileLoading(false);
+
+          void loadAcademicSummary();
+        } else {
+          setError(
+            response?.message ||
+              "Unable to load student profile."
+          );
+        }
+      })
+      .catch((err) => {
+        if (
+          !mountedRef.current ||
+          !sessionActiveRef.current
+        ) {
+          return;
+        }
+
+        const status = err.response?.status;
+
+        if (status === 401 || status === 403) {
+          handleLogout();
+          return;
+        }
+
+        setError(
+          err.response?.data?.message ||
+            "Unable to connect to the server. Please try again."
+        );
+      })
+      .finally(() => {
+        profileRequestRef.current = null;
+
+        if (
+          mountedRef.current &&
+          sessionActiveRef.current
+        ) {
+          setProfileLoading(false);
+        }
+      });
+
+    profileRequestRef.current = request;
+
+    return request;
+  }, [handleLogout, loadAcademicSummary]);
+
+  // ========================================
+  // INITIAL PROFILE LOADING
+  // ========================================
 
   useEffect(() => {
-    fetchProfile();
+    mountedRef.current = true;
+    sessionActiveRef.current = true;
+
+    void fetchProfile();
+
+    return () => {
+      mountedRef.current = false;
+    };
   }, [fetchProfile]);
 
-  const activeStudent = demoMode ? DEMO_STUDENT_PROFILE : student;
-  const activeAssignments = demoMode ? DEMO_STUDENT_ASSIGNMENTS : assignments;
-  const activeResults = demoMode ? DEMO_STUDENT_RESULTS : results;
+  // ========================================
+  // ACTIVE LIVE / DEMO DATA
+  // ========================================
+
+  const activeStudent = demoMode
+    ? DEMO_STUDENT_PROFILE
+    : student;
+
+  const activeAssignments = demoMode
+    ? DEMO_STUDENT_ASSIGNMENTS
+    : assignments;
+
+  const activeResults = demoMode
+    ? DEMO_STUDENT_RESULTS
+    : results;
+
   const activeAttendance = demoMode
     ? DEMO_STUDENT_ATTENDANCE_RECORDS
     : attendanceRecords;
+
   const activeSubjectCount = demoMode
     ? DEMO_STUDENT_SUBJECT_IDS.length
     : selectedSubjectIds.length;
+
   const activeUnreadCount = demoMode
-    ? DEMO_STUDENT_NOTIFICATIONS.filter((n) => !n.isRead).length
+    ? DEMO_STUDENT_NOTIFICATIONS.filter(
+        (notification) => !notification.isRead
+      ).length
     : unreadNotifications;
+
+  const activeTimetable = useMemo(
+    () => (demoMode ? DEMO_STUDENT_TIMETABLE : []),
+    [demoMode]
+  );
+
+  // ========================================
+  // PENDING ASSIGNMENTS COUNT
+  // ========================================
 
   const pendingAssignmentsCount = useMemo(
     () =>
       activeAssignments.filter((item) => {
-        const subStatus = String(
+        const submissionStatus = String(
           item.submissionStatus || "Not Submitted"
         ).toLowerCase();
-        return subStatus === "not submitted" || subStatus === "pending";
+
+        return (
+          submissionStatus === "not submitted" ||
+          submissionStatus === "pending"
+        );
       }).length,
     [activeAssignments]
   );
+
+  // ========================================
+  // CURRENT PAGE TITLE
+  // ========================================
 
   const pageTitle = useMemo(() => {
     const match = ROUTE_TITLES.find((route) =>
       location.pathname.startsWith(route.path)
     );
+
     return match?.title || "Dashboard";
   }, [location.pathname]);
+
+  // ========================================
+  // SIDEBAR MENU ITEMS
+  // ========================================
 
   const menuItems = useMemo(
     () => [
@@ -230,7 +606,10 @@ function StudentDashboard() {
         label: "My Subjects",
         to: "/student/dashboard/subjects",
         icon: BookOpen,
-        badge: activeSubjectCount > 0 ? String(activeSubjectCount) : undefined,
+        badge:
+          activeSubjectCount > 0
+            ? String(activeSubjectCount)
+            : undefined,
       },
       {
         label: "Study Materials",
@@ -270,7 +649,10 @@ function StudentDashboard() {
         label: "Notifications",
         to: "/student/dashboard/notifications",
         icon: Bell,
-        badge: activeUnreadCount > 0 ? String(activeUnreadCount) : undefined,
+        badge:
+          activeUnreadCount > 0
+            ? String(activeUnreadCount)
+            : undefined,
       },
       {
         label: "Messages",
@@ -278,8 +660,16 @@ function StudentDashboard() {
         icon: MessageSquare,
       },
     ],
-    [activeSubjectCount, activeUnreadCount, pendingAssignmentsCount]
+    [
+      activeSubjectCount,
+      activeUnreadCount,
+      pendingAssignmentsCount,
+    ]
   );
+
+  // ========================================
+  // BOTTOM MENU ITEMS
+  // ========================================
 
   const bottomItems = useMemo(
     () => [
@@ -292,51 +682,15 @@ function StudentDashboard() {
     []
   );
 
-  if (loading && !demoMode) {
-    return (
-      <div className="min-h-screen bg-[#F5F7FB] p-6 flex items-center justify-center">
-        <div className="w-full max-w-md">
-          <LoadingState
-            title="Loading Student Portal"
-            description="Fetching your profile, subjects, and academic records..."
-          />
-        </div>
-      </div>
-    );
-  }
-
-  if ((error || !student) && !demoMode) {
-    return (
-      <div className="min-h-screen bg-[#F5F7FB] p-6 flex items-center justify-center">
-        <div className="w-full max-w-md space-y-4">
-          <ErrorState
-            title="Unable to Load Student Dashboard"
-            message={error || "Student profile unavailable."}
-            onRetry={fetchProfile}
-          />
-          <div className="flex justify-center gap-3">
-            <button
-              type="button"
-              onClick={toggleDemoMode}
-              className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-semibold text-[#2160F5] hover:bg-blue-100 cursor-pointer"
-            >
-              Preview with Demo Data
-            </button>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-            >
-              Back to Login
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  // ========================================
+  // STUDENT PROFILE INFORMATION
+  // ========================================
 
   const fullName =
-    [activeStudent?.firstName, activeStudent?.lastName]
+    [
+      activeStudent?.firstName,
+      activeStudent?.lastName,
+    ]
       .filter(Boolean)
       .join(" ") || "Student";
 
@@ -344,21 +698,79 @@ function StudentDashboard() {
     ? resolveUploadUrl(activeStudent.profilePicture)
     : "";
 
-  const outletContext = {
-    student: activeStudent,
-    demoMode,
-    dataLoading,
-    selectedSubjectCount: activeSubjectCount,
-    assignments: activeAssignments,
-    results: activeResults,
-    attendanceRecords: activeAttendance,
-    attendanceSummary: demoMode ? null : attendanceSummary,
-    timetable: demoMode ? DEMO_STUDENT_TIMETABLE : [],
-    unreadNotifications: activeUnreadCount,
-    setUnreadNotifications,
-    refreshSummary: loadAcademicSummary,
-    onLogout: handleLogout,
-  };
+  // ========================================
+  // NOTIFICATION NAVIGATION
+  // ========================================
+
+  const handleNotificationClick = useCallback(() => {
+    navigateRef.current(
+      "/student/dashboard/notifications"
+    );
+  }, []);
+
+  // ========================================
+  // SHARED OUTLET CONTEXT
+  // ========================================
+
+  const outletContext = useMemo(
+    () => ({
+      student: activeStudent,
+
+      demoMode,
+
+      dataLoading: demoMode ? false : dataLoading,
+
+      selectedSubjectCount: activeSubjectCount,
+
+      assignments: activeAssignments,
+
+      results: activeResults,
+
+      attendanceRecords: activeAttendance,
+
+      attendanceSummary: demoMode
+        ? null
+        : attendanceSummary,
+
+      timetable: activeTimetable,
+
+      unreadNotifications: activeUnreadCount,
+
+      setUnreadNotifications,
+
+      refreshSummary: loadAcademicSummary,
+
+      refreshProfile: fetchProfile,
+
+      onLogout: handleLogout,
+    }),
+    [
+      activeStudent,
+      demoMode,
+      dataLoading,
+      activeSubjectCount,
+      activeAssignments,
+      activeResults,
+      activeAttendance,
+      attendanceSummary,
+      activeTimetable,
+      activeUnreadCount,
+      loadAcademicSummary,
+      fetchProfile,
+      handleLogout,
+    ]
+  );
+
+  // ========================================
+  // DASHBOARD LAYOUT
+  // ========================================
+  //
+  // IMPORTANT:
+  // DashboardLayout is always mounted.
+  // Never return a full-page loading screen
+  // before rendering DashboardLayout.
+  //
+  // ========================================
 
   return (
     <DashboardLayout
@@ -371,12 +783,90 @@ function StudentDashboard() {
       userMeta={activeStudent?.studentId || ""}
       avatarUrl={avatarUrl}
       unreadCount={activeUnreadCount}
-      onNotificationClick={() => navigate("/student/dashboard/notifications")}
+      onNotificationClick={handleNotificationClick}
       onLogout={handleLogout}
       demoMode={demoMode}
       onToggleDemoMode={toggleDemoMode}
     >
-      <Outlet context={outletContext} />
+      {/* ================================== */}
+      {/* CONTENT AREA LOADING ONLY          */}
+      {/* ================================== */}
+
+      {!demoMode && profileLoading && !student ? (
+        <div className="flex min-h-[60vh] w-full items-center justify-center p-6">
+          <div className="w-full max-w-md">
+            <LoadingState
+              title="Loading Student Profile"
+              description="Fetching your student information..."
+            />
+          </div>
+        </div>
+      ) : !demoMode && !student ? (
+        /* ================================== */
+        /* CONTENT AREA ERROR ONLY            */
+        /* ================================== */
+
+        <div className="flex min-h-[60vh] w-full items-center justify-center p-6">
+          <div className="w-full max-w-md space-y-4">
+            <ErrorState
+              title="Unable to Load Student Dashboard"
+              message={
+                error || "Student profile unavailable."
+              }
+              onRetry={fetchProfile}
+            />
+
+            <div className="flex flex-wrap justify-center gap-3">
+              <button
+                type="button"
+                onClick={toggleDemoMode}
+                className="cursor-pointer rounded-xl border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-semibold text-[#2160F5] hover:bg-blue-100"
+              >
+                Preview with Demo Data
+              </button>
+
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="cursor-pointer rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Back to Login
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* ================================== */
+        /* ACTIVE MODULE CONTENT              */
+        /* ================================== */
+
+        <>
+          {/* Preserve existing content during
+              background profile refresh errors. */}
+
+          {!demoMode && error && student && (
+            <div
+              role="alert"
+              className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800"
+            >
+              <span>{error}</span>
+
+              <button
+                type="button"
+                onClick={fetchProfile}
+                disabled={profileLoading}
+                className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 font-semibold disabled:opacity-50"
+              >
+                {profileLoading
+                  ? "Retrying..."
+                  : "Retry"}
+              </button>
+            </div>
+          )}
+
+          <Outlet context={outletContext} />
+        </>
+      )}
     </DashboardLayout>
   );
 }
