@@ -1,3 +1,4 @@
+
 import {
   BrowserRouter,
   Routes,
@@ -25,6 +26,7 @@ import MySubjects from "./pages/student/MySubjects";
 import StudentAssignments from "./pages/student/StudentAssignments";
 import StudentAssignmentDetail from "./pages/student/StudentAssignmentDetail";
 import StudentStudyMaterials from "./pages/student/StudentStudyMaterials";
+import StudentAILearning from "./pages/student/StudentAILearning";
 import StudentTimetable from "./pages/student/StudentTimetable";
 import StudentExaminations from "./pages/student/StudentExaminations";
 import StudentAIProgress from "./pages/student/StudentAIProgress";
@@ -43,6 +45,7 @@ import TeacherStudents from "./pages/teacher/TeacherStudents";
 import TeacherAttendance from "./pages/teacher/TeacherAttendance";
 import TeacherAssignments from "./pages/teacher/TeacherAssignments";
 import TeacherStudyMaterials from "./pages/teacher/TeacherStudyMaterials";
+import TeacherAILearning from "./pages/teacher/TeacherAILearning";
 import TeacherTimetable from "./pages/teacher/TeacherTimetable";
 import TeacherAnnouncements from "./pages/teacher/TeacherAnnouncements";
 import TeacherReports from "./pages/teacher/TeacherReports";
@@ -186,6 +189,7 @@ function App() {
           }
         >
           <Route index element={<StudentOverview />} />
+          <Route path="ai-learning" element={<StudentAILearning />} />
           <Route path="attendance" element={<StudentAttendance />} />
           <Route path="leave-management" element={<StudentLeaveManagement />} />
           <Route path="subjects" element={<MySubjects />} />
@@ -225,6 +229,7 @@ function App() {
           }
         >
           <Route index element={<TeacherOverview />} />
+          <Route path="ai-learning" element={<TeacherAILearning />} />
           <Route path="classes" element={<TeacherClasses />} />
           <Route path="students" element={<TeacherStudents />} />
           <Route path="attendance" element={<TeacherAttendance />} />

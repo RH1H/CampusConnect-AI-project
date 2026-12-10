@@ -1,8 +1,10 @@
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   BarChart3,
   BookOpen,
+  BrainCircuit,
   CalendarDays,
   CalendarRange,
   ClipboardCheck,
@@ -40,6 +42,7 @@ import {
 } from "../../data/demo/teacherDemoData";
 
 const ROUTE_TITLES = [
+  { path: "/teacher/dashboard/ai-learning", title: "AI Learning Tools" },
   { path: "/teacher/dashboard/classes", title: "My Classes" },
   { path: "/teacher/dashboard/students", title: "Students" },
   { path: "/teacher/dashboard/attendance", title: "Attendance" },
@@ -287,6 +290,11 @@ function TeacherDashboard() {
         label: "Study Materials",
         to: "/teacher/dashboard/study-materials",
         icon: FolderOpen,
+      },
+      {
+        label: "AI Learning Tools",
+        to: "/teacher/dashboard/ai-learning",
+        icon: BrainCircuit,
       },
       {
         label: "Academic Calendar",

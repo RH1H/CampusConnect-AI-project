@@ -113,6 +113,11 @@ const API = {
     import.meta.env.VITE_INTERVENTIONS_API_URL ||
     `${API_BASE_URL}/interventions`,
 
+  // Phase 5: RAG AI Learning Assistant APIs
+  learning:
+    import.meta.env.VITE_LEARNING_API_URL ||
+    `${API_BASE_URL}/learning`,
+
   // Notification APIs
   notification:
     import.meta.env.VITE_NOTIFICATION_API_URL ||

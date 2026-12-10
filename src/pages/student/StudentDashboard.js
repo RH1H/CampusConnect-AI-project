@@ -4,6 +4,7 @@ import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Bell,
   BookOpen,
+  BrainCircuit,
   CalendarCheck,
   CalendarDays,
   CalendarRange,
@@ -37,6 +38,7 @@ import {
 } from "../../data/demo/studentDemoData";
 
 const ROUTE_TITLES = [
+  { path: "/student/dashboard/ai-learning", title: "AI Learning Assistant" },
   { path: "/student/dashboard/attendance", title: "Attendance" },
   { path: "/student/dashboard/leave-management", title: "Leave Management" },
   { path: "/student/dashboard/subjects", title: "My Subjects" },
@@ -208,6 +210,11 @@ function StudentDashboard() {
         to: "/student/dashboard",
         end: true,
         icon: LayoutDashboard,
+      },
+      {
+        label: "AI Learning Assistant",
+        to: "/student/dashboard/ai-learning",
+        icon: BrainCircuit,
       },
       {
         label: "Attendance",

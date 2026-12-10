@@ -1,3 +1,4 @@
+
 const express = require("express");
 const cors = require("cors");
 const dotenv = require("dotenv");
@@ -21,6 +22,9 @@ const connectDB = require("./config/db");
 
 const notificationService = require(
   "./services/notificationService"
+);
+const documentProcessingService = require(
+  "./services/documentProcessingService"
 );
 
 const app = express();
@@ -238,6 +242,20 @@ app.use(
 );
 
 // ===================================
+// AI LEARNING ASSISTANT (RAG) - PHASE 5
+// ===================================
+
+app.use(
+  "/api/learning/documents",
+  require("./routes/learningDocumentRoutes")
+);
+
+app.use(
+  "/api/learning",
+  require("./routes/aiLearningRoutes")
+);
+
+// ===================================
 // NOTIFICATION ROUTES
 // ===================================
 
@@ -374,12 +392,16 @@ const startServer = async () => {
       );
     }
 
-    // Initialize notification indexes
-    const Notification = require(
-      "./models/Notification"
-    );
+    // Initialize notification and Phase 5 learning indexes
+    const Notification = require("./models/Notification");
+    const LearningDocument = require("./models/LearningDocument");
+    const DocumentChunk = require("./models/DocumentChunk");
 
-    await Notification.init();
+    await Promise.all([
+      Notification.init(),
+      LearningDocument.init(),
+      DocumentChunk.init(),
+    ]);
 
     // Verify examination reminder service
     if (
@@ -413,6 +435,18 @@ const startServer = async () => {
             EXAM_REMINDER_INTERVAL_MS
           );
         }
+
+        // Resume any pending/interrupted RAG document jobs non-blockingly
+        documentProcessingService
+          .recoverPendingDocuments()
+          .then((count) => {
+            if (count > 0) {
+              console.log(`Recovered ${count} pending learning document job(s).`);
+            }
+          })
+          .catch((err) => {
+            console.error("Learning document recovery warning:", err.message);
+          });
 
         // Display only server connection status
         console.log(`Server running on port ${PORT}`);

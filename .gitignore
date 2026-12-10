@@ -1,17 +1,30 @@
-# Dependencies
+
+# ===================================
+# DEPENDENCIES
+# ===================================
 node_modules/
 
-# Build files
+# ===================================
+# BUILD FILES
+# ===================================
 dist/
 dist-ssr/
 build/
 
-# Environment variables
+# ===================================
+# ENVIRONMENT VARIABLES & SECRETS
+# ===================================
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+credentials.json
+serviceAccountKey.json
 
-# Logs
+# ===================================
+# LOGS
+# ===================================
 logs/
 *.log
 npm-debug.log*
@@ -19,23 +32,56 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# Vite cache
+# ===================================
+# VITE & APPLICATION CACHE
+# ===================================
 .vite/
 .cache/
+.temp/
+tmp/
 
-# Testing
+# ===================================
+# TESTING
+# ===================================
 coverage/
+.nyc_output/
 
-# Editor and IDE files
+# ===================================
+# EDITOR AND IDE FILES
+# ===================================
 .vscode/
 .idea/
 *.suo
 *.swp
 
-# Operating system files
+# ===================================
+# OPERATING SYSTEM FILES
+# ===================================
 .DS_Store
 Thumbs.db
+desktop.ini
 
-# Temporary files
+# ===================================
+# TEMPORARY FILES
+# ===================================
 *.local
 *.tmp
+*.bak
+
+# ===================================
+# USER UPLOADS
+# ===================================
+backend/uploads/*
+!backend/uploads/.gitkeep
+
+# ===================================
+# PROJECT AUDIT FILES
+# ===================================
+[Pp]hase*_[Aa]udit.txt
+[Pp]hase*_*[Aa]udit.txt
+.[Pp]hase*_*[Aa]udit.txt
+
+# ===================================
+# DEVELOPMENT & SCRATCH FILES
+# ===================================
+scratch/

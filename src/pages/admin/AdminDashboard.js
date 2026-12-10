@@ -8,6 +8,7 @@ import AdminSupportQueries from "./AdminSupportQueries";
 import AdminAcademicCalendar from "./AdminAcademicCalendar";
 import AdminLeaveManagement from "./AdminLeaveManagement";
 import AdminAnalyticsInsights from "./AdminAnalyticsInsights";
+import AdminAILearningAnalytics from "./AdminAILearningAnalytics";
 
 import {
   LayoutDashboard,
@@ -34,7 +35,9 @@ import {
   LifeBuoy,
   CalendarDays,
   BarChart3,
+  BrainCircuit,
 } from "lucide-react";
+
 
 import "./AdminDashboard.css";
 
@@ -131,6 +134,7 @@ function AdminDashboard() {
   const menuItems = [
     { name: "Dashboard", icon: LayoutDashboard },
     { name: "Analytics & Insights", icon: BarChart3 },
+    { name: "AI Learning Analytics", icon: BrainCircuit },
     { name: "Students", icon: Users },
     { name: "Teachers", icon: GraduationCap },
     { name: "Parents", icon: UserRound },
@@ -3135,6 +3139,11 @@ function AdminDashboard() {
               {/* ANALYTICS & INSIGHTS PAGE */}
               {activeMenu === "Analytics & Insights" && (
                 <AdminAnalyticsInsights />
+              )}
+
+              {/* AI LEARNING ANALYTICS & SETTINGS PAGE */}
+              {activeMenu === "AI Learning Analytics" && (
+                <AdminAILearningAnalytics />
               )}
 
               {/* STUDENTS PAGE */}

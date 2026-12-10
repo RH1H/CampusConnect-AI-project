@@ -1,8 +1,10 @@
+
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useOutletContext } from "react-router-dom";
+import { useNavigate, useOutletContext } from "react-router-dom";
 import {
   AlertCircle,
   BookOpen,
+  BrainCircuit,
   CheckCircle2,
   Download,
   Edit,
@@ -16,6 +18,7 @@ import {
   Presentation,
   RefreshCw,
   Search,
+  Sparkles,
   Trash2,
   Upload,
   X,
@@ -23,16 +26,15 @@ import {
 
 import StatCard from "../../components/ui/StatCard";
 import SectionCard from "../../components/ui/SectionCard";
-import StatusBadge from "../../components/ui/StatusBadge";
 import {
   EmptyState,
-  ErrorState,
   LoadingState,
 } from "../../components/ui/StateViews";
 import teacherService, {
   extractArray,
   parseBlobErrorMessage,
 } from "../../services/teacherService";
+import aiLearningService from "../../services/aiLearningService";
 
 const MATERIAL_TYPES = [
   "Lecture Notes",
@@ -56,6 +58,7 @@ const ALLOWED_EXTENSIONS = [
   "png",
 ];
 
+const AI_INDEXABLE_EXTS = ["pdf", "docx", "txt"];
 const MAX_SIZE_MB = 20;
 
 const formatFileSize = (bytes) => {
@@ -78,11 +81,22 @@ const getFileIcon = (mimeType = "", materialType = "") => {
   return BookOpen;
 };
 
+const AI_STATUS_CLASSES = {
+  Ready: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  Processing: "bg-blue-50 text-[#2160F5] border-blue-200",
+  Pending: "bg-amber-50 text-amber-700 border-amber-200",
+  Failed: "bg-rose-50 text-rose-700 border-rose-200",
+  "Not Indexed": "bg-slate-100 text-slate-600 border-slate-200",
+};
+
 function TeacherStudyMaterials() {
+  const navigate = useNavigate();
   const { demoMode } = useOutletContext();
 
   const [loading, setLoading] = useState(true);
   const [materials, setMaterials] = useState([]);
+  const [aiStatusMap, setAiStatusMap] = useState({});
+  const [aiBusyId, setAiBusyId] = useState("");
   const [summary, setSummary] = useState({
     totalMaterials: 0,
     totalSubjects: 0,
@@ -149,20 +163,35 @@ function TeacherStudyMaterials() {
       setLoading(true);
       setError("");
 
-      const [materialsRes, classesRes] = await Promise.all([
+      const [materialsRes, classesRes, aiAvailRes] = await Promise.allSettled([
         teacherService.getStudyMaterials(),
         teacherService.getStudyMaterialAssignedClasses(),
+        aiLearningService.getAvailableMaterials("teacher"),
       ]);
 
-      if (materialsRes?.success) {
-        setMaterials(extractArray(materialsRes, "materials"));
-        if (materialsRes.summary) {
-          setSummary(materialsRes.summary);
+      if (materialsRes.status === "fulfilled" && materialsRes.value?.success) {
+        setMaterials(extractArray(materialsRes.value, "materials"));
+        if (materialsRes.value.summary) {
+          setSummary(materialsRes.value.summary);
         }
+      } else if (materialsRes.status === "rejected") {
+        throw materialsRes.reason;
       }
 
-      if (classesRes?.success) {
-        setAssignedClasses(classesRes.classes || []);
+      if (classesRes.status === "fulfilled" && classesRes.value?.success) {
+        setAssignedClasses(classesRes.value.classes || []);
+      }
+
+      if (aiAvailRes.status === "fulfilled" && aiAvailRes.value?.success) {
+        const map = {};
+        for (const item of aiAvailRes.value.materials || []) {
+          map[String(item._id)] = {
+            aiStatus: item.aiStatus || "Not Indexed",
+            learningDocumentId: item.learningDocumentId || null,
+            totalChunks: item.totalChunks || 0,
+          };
+        }
+        setAiStatusMap(map);
       }
     } catch (err) {
       setError(
@@ -178,7 +207,48 @@ function TeacherStudyMaterials() {
     loadData();
   }, [loadData]);
 
-  // Available subjects for selected class in upload form
+  // Phase 5: Enable AI Indexing / Retry for Study Material
+  const handleEnableAiIndex = async (material) => {
+    try {
+      setAiBusyId(material._id);
+      setError("");
+      setSuccess("");
+      const res = await aiLearningService.importStudyMaterial(
+        "teacher",
+        material._id
+      );
+      setSuccess(
+        res?.message ||
+          `AI indexing enabled for "${material.title}". Students can query it once Ready.`
+      );
+      await loadData();
+    } catch (err) {
+      setError(
+        err.response?.data?.message || "Failed to enable AI indexing."
+      );
+    } finally {
+      setAiBusyId("");
+    }
+  };
+
+  const handleRetryAiIndex = async (material, learningDocumentId) => {
+    if (!learningDocumentId) return;
+    try {
+      setAiBusyId(material._id);
+      setError("");
+      setSuccess("");
+      await aiLearningService.reprocessDocument("teacher", learningDocumentId);
+      setSuccess(`Reprocessing queued for "${material.title}".`);
+      await loadData();
+    } catch (err) {
+      setError(
+        err.response?.data?.message || "Failed to retry AI indexing."
+      );
+    } finally {
+      setAiBusyId("");
+    }
+  };
+
   const selectedClassGroup = useMemo(
     () => assignedClasses.find((c) => c.classKey === formData.classKey),
     [assignedClasses, formData.classKey]
@@ -323,7 +393,6 @@ function TeacherStudyMaterials() {
     try {
       setEditModal((prev) => ({ ...prev, saving: true, fileError: "" }));
 
-      // 1. Update metadata if changed
       const metaPayload = {
         title: editModal.title.trim(),
         description: editModal.description.trim(),
@@ -336,7 +405,6 @@ function TeacherStudyMaterials() {
         metaPayload
       );
 
-      // 2. If a replacement file was chosen, upload replacement
       if (editModal.replaceFile) {
         const replaceData = new FormData();
         replaceData.append("file", editModal.replaceFile);
@@ -462,7 +530,6 @@ function TeacherStudyMaterials() {
     }
   };
 
-  // Distinct subjects list for filter pills
   const distinctSubjects = useMemo(() => {
     const map = new Map();
     for (const m of materials) {
@@ -491,7 +558,7 @@ function TeacherStudyMaterials() {
     return (
       <LoadingState
         title="Loading Study Materials"
-        description="Fetching uploaded materials, download counts, and assigned classes..."
+        description="Fetching uploaded materials, download counts, and AI indexing status..."
       />
     );
   }
@@ -759,9 +826,18 @@ function TeacherStudyMaterials() {
       {/* Materials List & Management */}
       <SectionCard
         title="Study Materials Repository"
-        subtitle="Manage lecture notes, question papers, and resources for your assigned classes"
+        subtitle="Manage lecture notes, enable AI indexing for students, and launch quiz/summary generation"
         action={
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => navigate("/teacher/dashboard/ai-learning")}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-[#2160F5] hover:bg-blue-100 cursor-pointer"
+            >
+              <BrainCircuit className="h-3.5 w-3.5" />
+              AI Teaching Studio
+            </button>
+
             {!demoMode ? (
               <button
                 type="button"
@@ -772,6 +848,7 @@ function TeacherStudyMaterials() {
                 Refresh
               </button>
             ) : null}
+
             <button
               type="button"
               onClick={() => {
@@ -787,7 +864,6 @@ function TeacherStudyMaterials() {
           </div>
         }
       >
-        {/* Filters and Search Bar */}
         <div className="mb-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-2">
             <select
@@ -829,17 +905,16 @@ function TeacherStudyMaterials() {
           </div>
         </div>
 
-        {/* Materials Table */}
         {filteredMaterials.length > 0 ? (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[850px] border-collapse text-left text-sm">
+            <table className="w-full min-w-[980px] border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
                   <th className="px-4 py-3">Title & Type</th>
                   <th className="px-4 py-3">Subject</th>
                   <th className="px-4 py-3">Class</th>
+                  <th className="px-4 py-3">AI Indexing</th>
                   <th className="px-4 py-3">Size / Link</th>
-                  <th className="px-4 py-3">Uploaded</th>
                   <th className="px-4 py-3">Downloads</th>
                   <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
@@ -852,6 +927,16 @@ function TeacherStudyMaterials() {
                       (m.mimeType?.includes("pdf") ||
                         m.mimeType?.includes("image"))
                   );
+                  const ext = String(m.originalFileName || m.fileUrl || "")
+                    .split(".")
+                    .pop()
+                    ?.toLowerCase();
+                  const isAiSupported =
+                    Boolean(m.fileUrl) && AI_INDEXABLE_EXTS.includes(ext);
+                  const aiInfo = aiStatusMap[String(m._id)] || {
+                    aiStatus: "Not Indexed",
+                    learningDocumentId: null,
+                  };
 
                   return (
                     <tr key={m._id} className="hover:bg-slate-50/70">
@@ -887,6 +972,72 @@ function TeacherStudyMaterials() {
                         </span>
                       </td>
 
+                      <td className="px-4 py-3">
+                        {!isAiSupported ? (
+                          <span className="text-[11px] text-slate-400">
+                            PDF/DOCX/TXT only
+                          </span>
+                        ) : (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                                AI_STATUS_CLASSES[aiInfo.aiStatus] ||
+                                AI_STATUS_CLASSES["Not Indexed"]
+                              }`}
+                            >
+                              {aiInfo.aiStatus}
+                            </span>
+
+                            {aiInfo.aiStatus === "Not Indexed" ? (
+                              <button
+                                type="button"
+                                disabled={aiBusyId === m._id}
+                                onClick={() => handleEnableAiIndex(m)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-[#2160F5] px-2 py-1 text-[10px] font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                              >
+                                <Sparkles className="h-3 w-3" />
+                                {aiBusyId === m._id
+                                  ? "Indexing..."
+                                  : "Enable AI"}
+                              </button>
+                            ) : null}
+
+                            {aiInfo.aiStatus === "Failed" ? (
+                              <button
+                                type="button"
+                                disabled={aiBusyId === m._id}
+                                onClick={() =>
+                                  handleRetryAiIndex(
+                                    m,
+                                    aiInfo.learningDocumentId
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg bg-amber-100 px-2 py-1 text-[10px] font-semibold text-amber-800 hover:bg-amber-200 cursor-pointer"
+                              >
+                                <RefreshCw className="h-3 w-3" />
+                                Retry AI
+                              </button>
+                            ) : null}
+
+                            {aiInfo.aiStatus === "Ready" &&
+                            aiInfo.learningDocumentId ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  navigate(
+                                    `/teacher/dashboard/ai-learning?docId=${aiInfo.learningDocumentId}`
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[10px] font-semibold text-[#2160F5] hover:bg-blue-100 cursor-pointer"
+                              >
+                                <BrainCircuit className="h-3 w-3" />
+                                Quiz / Summary
+                              </button>
+                            ) : null}
+                          </div>
+                        )}
+                      </td>
+
                       <td className="px-4 py-3 text-xs text-slate-600">
                         {m.fileUrl ? (
                           <span>{formatFileSize(m.fileSize)}</span>
@@ -902,12 +1053,6 @@ function TeacherStudyMaterials() {
                         ) : (
                           "—"
                         )}
-                      </td>
-
-                      <td className="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">
-                        {m.createdAt
-                          ? new Date(m.createdAt).toLocaleDateString("en-IN")
-                          : "—"}
                       </td>
 
                       <td className="px-4 py-3 text-xs font-bold text-slate-800">
