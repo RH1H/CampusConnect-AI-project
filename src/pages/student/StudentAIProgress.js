@@ -1,5 +1,6 @@
+
 import { useCallback, useEffect, useState } from "react";
-import { useOutletContext } from "react-router-dom";
+import { Link, useOutletContext } from "react-router-dom";
 import {
   AlertCircle,
   ArrowLeft,
@@ -7,6 +8,7 @@ import {
   CalendarDays,
   CheckCircle2,
   Clock,
+  FileText,
   RefreshCw,
   Sparkles,
   Target,
@@ -34,8 +36,11 @@ import {
   ErrorState,
   LoadingState,
 } from "../../components/ui/StateViews";
+import PredictionExplanationPanel from "../../components/predictive/PredictionExplanationPanel";
+import WhatIfSimulatorCard from "../../components/predictive/SimulatorCard";
 import { getStudentIdentityId } from "../../services/studentService";
 import analyticsService from "../../services/analyticsService";
+import predictiveService from "../../services/predictiveService";
 
 const SUPPORTIVE_STATUS_LABELS = {
   low: "On Track",
@@ -53,6 +58,7 @@ function StudentAIProgress() {
   const [riskAssessment, setRiskAssessment] = useState(null);
   const [recommendations, setRecommendations] = useState(null);
   const [interventions, setInterventions] = useState([]);
+  const [predView, setPredView] = useState(null);
   const [trendMode, setTrendMode] = useState("monthly");
 
   const [loading, setLoading] = useState(true);
@@ -73,6 +79,14 @@ function StudentAIProgress() {
       setAnalytics(analyticsRes.analytics);
       setRiskAssessment(analyticsRes.riskAssessment);
       setInterventions(interventionsRes.interventions || []);
+
+      const mongoId = analyticsRes?.analytics?.studentInfo?._id || student?._id;
+      if (mongoId) {
+        const predRes = await predictiveService
+          .getStudentPredictions("student", mongoId, false)
+          .catch(() => null);
+        setPredView(predRes);
+      }
     } catch (err) {
       setError(
         err.response?.data?.message ||
@@ -82,7 +96,7 @@ function StudentAIProgress() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [student?._id]);
 
   useEffect(() => {
     loadProgress();
@@ -144,6 +158,7 @@ function StudentAIProgress() {
   const asg = analytics?.assignments || {};
   const leaves = analytics?.leaves || {};
   const subjectPerf = analytics?.subjectWisePerformance || [];
+  const mongoStudentId = analytics?.studentInfo?._id || student?._id || "";
   const supportStatus =
     SUPPORTIVE_STATUS_LABELS[riskAssessment?.riskLevel || "insufficient_data"] ||
     "On Track";
@@ -186,14 +201,12 @@ function StudentAIProgress() {
         <div>
           <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#2160F5]">
             <Sparkles className="h-3 w-3" />
-            Personalized Learning Insights
+            Personalized Learning & Predictive Insights
           </span>
-          <h2 className="mt-2 text-xl font-bold text-slate-900">
-            Your Academic Progress
-          </h2>
+          <h2 className="mt-2 text-xl font-bold text-slate-900">Your Academic Progress</h2>
           <p className="mt-0.5 text-xs text-slate-500">
             Supportive insights across attendance, assignments, leave records,
-            and subject mastery
+            and ML academic forecasts
           </p>
         </div>
 
@@ -213,9 +226,7 @@ function StudentAIProgress() {
             className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer"
           >
             <Sparkles className="h-4 w-4" />
-            {generatingPlan
-              ? "Generating Plan..."
-              : "Generate Personalized Study Plan"}
+            {generatingPlan ? "Generating Plan..." : "Generate Personalized Study Plan"}
           </button>
           <button
             type="button"
@@ -259,11 +270,7 @@ function StudentAIProgress() {
           icon={TrendingUp}
           label="Academic Average"
           value={acad.hasData ? `${acad.averagePercentage}%` : "No Marks Yet"}
-          subtext={
-            acad.hasData
-              ? `Trend: ${acad.improvementTrend}`
-              : "Evaluations will appear here"
-          }
+          subtext={acad.hasData ? `Trend: ${acad.improvementTrend}` : "Evaluations will appear here"}
           accent="emerald"
         />
         <StatCard
@@ -292,6 +299,20 @@ function StudentAIProgress() {
         />
       </div>
 
+      {/* Phase 6: Predictive Forecast & What-If Simulator */}
+      {predView && (
+        <div className="space-y-4">
+          <PredictionExplanationPanel
+            predictions={predView.predictions}
+            guidance={predView.guidance}
+            title="Your Predicted Academic Forecast"
+          />
+          {mongoStudentId && !predView.fallbackUsed && (
+            <WhatIfSimulatorCard role="student" studentId={mongoStudentId} />
+          )}
+        </div>
+      )}
+
       {/* Charts */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <SectionCard
@@ -304,9 +325,7 @@ function StudentAIProgress() {
                   type="button"
                   onClick={() => setTrendMode(m)}
                   className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold capitalize cursor-pointer ${
-                    trendMode === m
-                      ? "bg-[#2160F5] text-white"
-                      : "border border-slate-200 text-slate-600"
+                    trendMode === m ? "bg-[#2160F5] text-white" : "border border-slate-200 text-slate-600"
                   }`}
                 >
                   {m}
@@ -324,22 +343,9 @@ function StudentAIProgress() {
                   <YAxis domain={[0, 100]} fontSize={12} />
                   <Tooltip />
                   <Legend />
-                  <Line
-                    type="monotone"
-                    dataKey="attendance"
-                    name="Attendance (%)"
-                    stroke="#2160F5"
-                    strokeWidth={2}
-                  />
+                  <Line type="monotone" dataKey="attendance" name="Attendance (%)" stroke="#2160F5" strokeWidth={2} />
                   {trendMode === "monthly" && (
-                    <Line
-                      type="monotone"
-                      dataKey="performance"
-                      name="Academic Avg (%)"
-                      stroke="#10b981"
-                      strokeWidth={2}
-                      connectNulls
-                    />
+                    <Line type="monotone" dataKey="performance" name="Academic Avg (%)" stroke="#10b981" strokeWidth={2} connectNulls />
                   )}
                 </LineChart>
               </ResponsiveContainer>
@@ -369,18 +375,8 @@ function StudentAIProgress() {
                   <YAxis domain={[0, 100]} fontSize={12} />
                   <Tooltip />
                   <Legend />
-                  <Bar
-                    dataKey="attendance"
-                    name="Attendance (%)"
-                    fill="#2160F5"
-                    radius={[4, 4, 0, 0]}
-                  />
-                  <Bar
-                    dataKey="marks"
-                    name="Marks Avg (%)"
-                    fill="#10b981"
-                    radius={[4, 4, 0, 0]}
-                  />
+                  <Bar dataKey="attendance" name="Attendance (%)" fill="#2160F5" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="marks" name="Marks Avg (%)" fill="#10b981" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -405,26 +401,17 @@ function StudentAIProgress() {
                   className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5"
                 >
                   <div>
-                    <p className="text-xs font-bold text-slate-900">
-                      {task.title}
-                    </p>
+                    <p className="text-xs font-bold text-slate-900">{task.title}</p>
                     <p className="text-[11px] text-slate-500">
-                      {task.subject} · Due:{" "}
-                      {new Date(task.submissionDeadline).toLocaleDateString()}
+                      {task.subject} · Due: {new Date(task.submissionDeadline).toLocaleDateString()}
                     </p>
                   </div>
-                  <StatusBadge
-                    label={task.isOverdue ? "Needs Attention" : "Upcoming"}
-                  />
+                  <StatusBadge label={task.isOverdue ? "Needs Attention" : "Upcoming"} />
                 </div>
               ))}
             </div>
           ) : (
-            <EmptyState
-              icon={CheckCircle2}
-              title="All Caught Up"
-              description="You have no pending assignments right now."
-            />
+            <EmptyState icon={CheckCircle2} title="All Caught Up" description="You have no pending assignments right now." />
           )}
         </SectionCard>
 
@@ -432,104 +419,89 @@ function StudentAIProgress() {
           {subjectsToStrengthen.length > 0 ? (
             <div className="space-y-2.5">
               {subjectsToStrengthen.map((subj) => (
-                <div
-                  key={subj.subject}
-                  className="rounded-xl border border-amber-200/80 bg-amber-50/50 p-3.5"
-                >
-                  <p className="text-xs font-bold text-slate-900">
-                    {subj.subject}
-                  </p>
+                <div key={subj.subject} className="rounded-xl border border-amber-200/80 bg-amber-50/50 p-3.5">
+                  <p className="text-xs font-bold text-slate-900">{subj.subject}</p>
                   <p className="mt-1 text-[11px] text-slate-600">
-                    {subj.attendancePercentage !== null
-                      ? `Attendance: ${subj.attendancePercentage}% · `
-                      : ""}
-                    {subj.averageMarksPercentage !== null
-                      ? `Marks Avg: ${subj.averageMarksPercentage}% · `
-                      : ""}
+                    {subj.attendancePercentage !== null ? `Attendance: ${subj.attendancePercentage}% · ` : ""}
+                    {subj.averageMarksPercentage !== null ? `Marks Avg: ${subj.averageMarksPercentage}% · ` : ""}
                     Pending tasks: {subj.assignmentsPending}
                   </p>
                 </div>
               ))}
             </div>
           ) : (
-            <EmptyState
-              icon={CheckCircle2}
-              title="Steady Progress Across Subjects"
-              description="Keep up your regular study routine and class attendance."
-            />
+            <EmptyState icon={CheckCircle2} title="Steady Progress Across Subjects" description="Keep up your regular study routine and class attendance." />
           )}
         </SectionCard>
       </div>
 
+      {/* Suggested Study Materials from RAG AI Learning Assistant */}
+      {predView?.suggestedStudyMaterials?.length > 0 && (
+        <SectionCard
+          title="Suggested Study Materials (AI Learning Assistant)"
+          action={
+            <Link
+              to="/student/dashboard/ai-learning"
+              className="text-xs font-semibold text-[#2160F5] hover:underline"
+            >
+              Open AI Learning Assistant →
+            </Link>
+          }
+        >
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {predView.suggestedStudyMaterials.map((doc) => (
+              <div key={doc._id} className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                <FileText className="mt-0.5 h-4 w-4 shrink-0 text-[#2160F5]" />
+                <div>
+                  <p className="text-xs font-bold text-slate-900">{doc.title}</p>
+                  <p className="text-[11px] text-slate-500">
+                    {doc.subjectName || "Course Material"} · {doc.fileType?.toUpperCase()}
+                    {doc.totalPages ? ` · ${doc.totalPages} pages` : ""}
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </SectionCard>
+      )}
+
       {/* Generated Personalized Study Plan & Weekly Goals */}
       {recommendations && (
-        <SectionCard
-          title="Your Personalized Study Plan & Weekly Goals"
-          subtitle={`Generated via ${recommendations.source}`}
-        >
+        <SectionCard title="Your Personalized Study Plan & Weekly Goals" subtitle={`Generated via ${recommendations.source}`}>
           <div className="space-y-4">
             <p className="rounded-xl bg-blue-50/70 p-4 text-xs leading-relaxed text-slate-700">
               {recommendations.performanceSummary}
             </p>
-
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div className="rounded-xl border border-slate-200 p-4">
-                <h4 className="mb-2 text-xs font-bold text-slate-900">
-                  Weekly Improvement Goals
-                </h4>
+                <h4 className="mb-2 text-xs font-bold text-slate-900">Weekly Improvement Goals</h4>
                 <ul className="list-disc space-y-1.5 pl-4 text-xs text-slate-700">
-                  {(recommendations.weeklyGoals || []).map((goal, idx) => (
-                    <li key={idx}>{goal}</li>
-                  ))}
+                  {(recommendations.weeklyGoals || []).map((goal, idx) => (<li key={idx}>{goal}</li>))}
                 </ul>
               </div>
-
               <div className="rounded-xl border border-slate-200 p-4">
-                <h4 className="mb-2 text-xs font-bold text-slate-900">
-                  Recommended Study Schedule
-                </h4>
+                <h4 className="mb-2 text-xs font-bold text-slate-900">Recommended Study Schedule</h4>
                 <div className="space-y-2">
-                  {(recommendations.personalizedStudyPlan || []).map(
-                    (step, idx) => (
-                      <div
-                        key={idx}
-                        className="rounded-lg bg-slate-50 p-2.5 text-xs"
-                      >
-                        <span className="font-bold text-[#2160F5]">
-                          {step.dayBlock} ({step.focus}):
-                        </span>{" "}
-                        <span className="text-slate-700">{step.activity}</span>
-                      </div>
-                    )
-                  )}
+                  {(recommendations.personalizedStudyPlan || []).map((step, idx) => (
+                    <div key={idx} className="rounded-lg bg-slate-50 p-2.5 text-xs">
+                      <span className="font-bold text-[#2160F5]">{step.dayBlock} ({step.focus}):</span>{" "}
+                      <span className="text-slate-700">{step.activity}</span>
+                    </div>
+                  ))}
                 </div>
               </div>
             </div>
-
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div className="rounded-xl border border-slate-200 p-4">
-                <h4 className="mb-2 text-xs font-bold text-slate-900">
-                  Attendance Tips
-                </h4>
+                <h4 className="mb-2 text-xs font-bold text-slate-900">Attendance Tips</h4>
                 <ul className="list-disc space-y-1 pl-4 text-xs text-slate-700">
-                  {(recommendations.attendanceSuggestions || []).map(
-                    (tip, idx) => (
-                      <li key={idx}>{tip}</li>
-                    )
-                  )}
+                  {(recommendations.attendanceSuggestions || []).map((tip, idx) => (<li key={idx}>{tip}</li>))}
                 </ul>
               </div>
-
               <div className="rounded-xl border border-slate-200 p-4">
-                <h4 className="mb-2 text-xs font-bold text-slate-900">
-                  Assignment Strategies
-                </h4>
+                <h4 className="mb-2 text-xs font-bold text-slate-900">Assignment Strategies</h4>
                 <ul className="list-disc space-y-1 pl-4 text-xs text-slate-700">
-                  {(recommendations.assignmentStrategies || []).map(
-                    (tip, idx) => (
-                      <li key={idx}>{tip}</li>
-                    )
-                  )}
+                  {(recommendations.assignmentStrategies || []).map((tip, idx) => (<li key={idx}>{tip}</li>))}
                 </ul>
               </div>
             </div>
@@ -542,27 +514,18 @@ function StudentAIProgress() {
         <SectionCard title="Faculty Support Plans">
           <div className="space-y-3">
             {interventions.map((iv) => (
-              <div
-                key={iv._id}
-                className="rounded-xl border border-slate-200 bg-slate-50/70 p-4"
-              >
+              <div key={iv._id} className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
                 <div className="flex items-center justify-between gap-2">
                   <strong className="text-xs text-slate-900">
-                    {iv.subjectName} —{" "}
-                    {iv.teacher
-                      ? `${iv.teacher.firstName} ${iv.teacher.lastName}`
-                      : "Faculty"}
+                    {iv.subjectName} — {iv.teacher ? `${iv.teacher.firstName} ${iv.teacher.lastName}` : "Faculty"}
                   </strong>
                   <StatusBadge label={iv.status} />
                 </div>
-                <p className="mt-1.5 text-xs text-slate-700">
-                  {iv.identifiedConcern}
-                </p>
+                <p className="mt-1.5 text-xs text-slate-700">{iv.identifiedConcern}</p>
                 {iv.followUpDate && (
                   <p className="mt-1 flex items-center gap-1 text-[11px] text-slate-500">
                     <Clock className="h-3 w-3" />
-                    Next check-in:{" "}
-                    {new Date(iv.followUpDate).toLocaleDateString()}
+                    Next check-in: {new Date(iv.followUpDate).toLocaleDateString()}
                   </p>
                 )}
               </div>

@@ -4,6 +4,7 @@ import { useOutletContext } from "react-router-dom";
 import {
   AlertCircle,
   AlertTriangle,
+  BrainCircuit,
   Calendar,
   CheckCircle2,
   ClipboardCheck,
@@ -38,7 +39,10 @@ import {
   ErrorState,
   LoadingState,
 } from "../../components/ui/StateViews";
+import PredictionExplanationPanel from "../../components/predictive/PredictionExplanationPanel";
+import WhatIfSimulatorCard from "../../components/predictive/SimulatorCard";
 import analyticsService from "../../services/analyticsService";
+import predictiveService from "../../services/predictiveService";
 
 const RISK_BADGE_MAP = {
   high: "High Risk",
@@ -74,6 +78,13 @@ function TeacherAIAnalytics() {
   });
   const [interventions, setInterventions] = useState([]);
 
+  // Predictive tab state
+  const [assignmentsList, setAssignmentsList] = useState([]);
+  const [selectedAssignmentId, setSelectedAssignmentId] = useState("");
+  const [classPredData, setClassPredData] = useState(null);
+  const [predLoading, setPredLoading] = useState(false);
+  const [simStudentId, setSimStudentId] = useState("");
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -85,6 +96,7 @@ function TeacherAIAnalytics() {
   // Student Detail Modal State
   const [detailLoading, setDetailLoading] = useState(false);
   const [selectedStudentFull, setSelectedStudentFull] = useState(null);
+  const [selectedStudentPredView, setSelectedStudentPredView] = useState(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiRecommendations, setAiRecommendations] = useState(null);
 
@@ -114,18 +126,29 @@ function TeacherAIAnalytics() {
     setLoading(true);
     setError("");
     try {
-      const [analyticsRes, interventionsRes] = await Promise.all([
+      const [analyticsRes, interventionsRes, assignRes] = await Promise.all([
         analyticsService.getTeacherStudentsAnalytics({
           riskCategory: riskFilter,
           subject: subjectFilter,
         }),
         analyticsService.getInterventions("teacher"),
+        predictiveService.getTeacherAssignments().catch(() => ({ assignments: [] })),
       ]);
 
-      setStudentsData(analyticsRes.students || []);
+      const list = analyticsRes.students || [];
+      setStudentsData(list);
       setAssignedSubjects(analyticsRes.assignedSubjects || []);
       if (analyticsRes.summary) setSummary(analyticsRes.summary);
       setInterventions(interventionsRes.interventions || []);
+
+      const assigns = assignRes.assignments || [];
+      setAssignmentsList(assigns);
+      if (assigns.length > 0) {
+        setSelectedAssignmentId((prev) => prev || assigns[0]._id);
+      }
+      if (list.length > 0) {
+        setSimStudentId((prev) => prev || list[0].student._id);
+      }
     } catch (err) {
       setError(
         err.response?.data?.message ||
@@ -137,28 +160,57 @@ function TeacherAIAnalytics() {
     }
   }, [riskFilter, subjectFilter]);
 
+  const loadClassPredictions = useCallback(async (assignmentId) => {
+    if (!assignmentId) return;
+    setPredLoading(true);
+    setError("");
+    try {
+      const res = await predictiveService.getClassPredictions(assignmentId);
+      setClassPredData(res);
+      if (res?.students?.length > 0) {
+        setSimStudentId((prev) => prev || res.students[0].student._id);
+      }
+    } catch (err) {
+      setError(
+        err.response?.data?.message || "Failed to load class predictions."
+      );
+    } finally {
+      setPredLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     loadAllData();
   }, [loadAllData]);
 
+  useEffect(() => {
+    if (activeTab === "predictive" && selectedAssignmentId) {
+      loadClassPredictions(selectedAssignmentId);
+    }
+  }, [activeTab, selectedAssignmentId, loadClassPredictions]);
+
   const handleOpenStudentDetail = async (row) => {
     setDetailLoading(true);
     setAiRecommendations(null);
+    setSelectedStudentPredView(null);
     setSelectedStudentFull({
       analytics: null,
       riskAssessment: row.riskAssessment,
       student: row.student,
     });
     try {
-      const res = await analyticsService.getStudentAnalyticsById(
-        "teacher",
-        row.student._id
-      );
+      const [res, predRes] = await Promise.all([
+        analyticsService.getStudentAnalyticsById("teacher", row.student._id),
+        predictiveService
+          .getStudentPredictions("teacher", row.student._id, false)
+          .catch(() => null),
+      ]);
       setSelectedStudentFull({
         analytics: res.analytics,
         riskAssessment: res.riskAssessment,
         student: res.analytics?.studentInfo || row.student,
       });
+      setSelectedStudentPredView(predRes);
     } catch (err) {
       setError(
         err.response?.data?.message || "Unable to load student detail records."
@@ -179,11 +231,43 @@ function TeacherAIAnalytics() {
       setAiRecommendations(res.recommendations);
     } catch (err) {
       setError(
-        err.response?.data?.message ||
-          "Unable to generate AI recommendations."
+        err.response?.data?.message || "Unable to generate AI recommendations."
       );
     } finally {
       setAiLoading(false);
+    }
+  };
+
+  const handleSuggestMlIntervention = async (studentId, subjectName = "") => {
+    setError("");
+    setNotice("");
+    try {
+      await predictiveService.createMlSuggestedIntervention({
+        studentId,
+        subjectName,
+      });
+      setNotice(
+        "ML-suggested intervention created as 'Suggested'. Review, approve, or modify it in the Academic Interventions tab."
+      );
+      await loadAllData();
+    } catch (err) {
+      setError(
+        err.response?.data?.message || "Failed to generate intervention suggestion."
+      );
+    }
+  };
+
+  const handleReviewIntervention = async (id, reviewStatus) => {
+    setError("");
+    setNotice("");
+    try {
+      await predictiveService.reviewIntervention(id, { reviewStatus });
+      setNotice(`Intervention marked as ${reviewStatus}.`);
+      await loadAllData();
+    } catch (err) {
+      setError(
+        err.response?.data?.message || "Failed to review intervention."
+      );
     }
   };
 
@@ -221,7 +305,9 @@ function TeacherAIAnalytics() {
         teacherNotes: interventionForm.teacherNotes,
         followUpDate: interventionForm.followUpDate || null,
       });
-      setNotice("Academic support intervention plan created and stakeholders notified.");
+      setNotice(
+        "Academic support intervention plan created and stakeholders notified."
+      );
       setShowInterventionModal(false);
       await loadAllData();
     } catch (err) {
@@ -435,18 +521,8 @@ function TeacherAIAnalytics() {
                   <YAxis domain={[0, 100]} fontSize={12} />
                   <Tooltip />
                   <Legend />
-                  <Bar
-                    dataKey="attendance"
-                    name="Attendance (%)"
-                    fill="#2160F5"
-                    radius={[4, 4, 0, 0]}
-                  />
-                  <Bar
-                    dataKey="marks"
-                    name="Academic Avg (%)"
-                    fill="#10b981"
-                    radius={[4, 4, 0, 0]}
-                  />
+                  <Bar dataKey="attendance" name="Attendance (%)" fill="#2160F5" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="marks" name="Academic Avg (%)" fill="#10b981" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -464,20 +540,9 @@ function TeacherAIAnalytics() {
             <div style={{ width: "100%", height: 260 }}>
               <ResponsiveContainer>
                 <PieChart>
-                  <Pie
-                    data={pieData}
-                    dataKey="value"
-                    nameKey="name"
-                    cx="50%"
-                    cy="50%"
-                    outerRadius={85}
-                    label
-                  >
+                  <Pie data={pieData} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={85} label>
                     {pieData.map((entry) => (
-                      <Cell
-                        key={entry.key}
-                        fill={PIE_COLORS[entry.key] || "#64748b"}
-                      />
+                      <Cell key={entry.key} fill={PIE_COLORS[entry.key] || "#64748b"} />
                     ))}
                   </Pie>
                   <Tooltip />
@@ -497,7 +562,7 @@ function TeacherAIAnalytics() {
 
       {/* Sub-navigation Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
             onClick={() => setActiveTab("students")}
@@ -508,6 +573,18 @@ function TeacherAIAnalytics() {
             }`}
           >
             Assigned Students ({filteredStudents.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("predictive")}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer ${
+              activeTab === "predictive"
+                ? "bg-[#2160F5] text-white"
+                : "border border-slate-200 bg-white text-slate-700"
+            }`}
+          >
+            <BrainCircuit className="h-3.5 w-3.5" />
+            Predictive Forecasts & What-If
           </button>
           <button
             type="button"
@@ -532,29 +609,148 @@ function TeacherAIAnalytics() {
         </button>
       </div>
 
-      {activeTab === "students" ? (
+      {activeTab === "predictive" ? (
+        <div className="space-y-6">
+          <SectionCard
+            title="Class & Subject Predictive Forecasts"
+            subtitle="Scoped strictly to your assigned classes and subjects"
+            action={
+              <select
+                value={selectedAssignmentId}
+                onChange={(e) => setSelectedAssignmentId(e.target.value)}
+                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900"
+              >
+                {assignmentsList.map((a) => (
+                  <option key={a._id} value={a._id}>
+                    {a.subject} — {a.course} Sem {a.semester} Sec {a.section}
+                  </option>
+                ))}
+              </select>
+            }
+          >
+            {predLoading ? (
+              <p className="text-xs text-slate-500">Generating cohort forecasts...</p>
+            ) : classPredData ? (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="rounded-xl bg-blue-50 p-3">
+                    <p className="text-[11px] font-semibold text-blue-700">Assigned Cohort Size</p>
+                    <p className="text-xl font-bold text-slate-900">{classPredData.studentCount}</p>
+                  </div>
+                  <div className="rounded-xl bg-emerald-50 p-3">
+                    <p className="text-[11px] font-semibold text-emerald-700">Avg Forecasted Score</p>
+                    <p className="text-xl font-bold text-slate-900">
+                      {classPredData.averageForecastedScore !== null
+                        ? `${classPredData.averageForecastedScore}%`
+                        : "Insufficient Data"}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-amber-50 p-3">
+                    <p className="text-[11px] font-semibold text-amber-800">Predicted At-Risk Count</p>
+                    <p className="text-xl font-bold text-slate-900">{classPredData.atRiskCount}</p>
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  {(classPredData.students || []).map((row) => {
+                    const combined = [
+                      row.scorePrediction,
+                      row.riskPrediction,
+                      row.subjectPrediction,
+                    ].filter(Boolean);
+                    return (
+                      <div key={row.student._id} className="rounded-2xl border border-slate-200 p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <strong className="text-sm text-slate-900">
+                              {row.student.name} ({row.student.studentId})
+                            </strong>
+                            <p className="text-xs text-slate-500">
+                              {row.student.course} · Sem {row.student.semester} / Sec {row.student.section}
+                            </p>
+                          </div>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setSimStudentId(row.student._id)}
+                              className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                            >
+                              Load in What-If
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleSuggestMlIntervention(
+                                  row.student._id,
+                                  classPredData.assignment?.subject || ""
+                                )
+                              }
+                              className="rounded-xl bg-[#2160F5] px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                            >
+                              Suggest ML Intervention
+                            </button>
+                          </div>
+                        </div>
+                        <PredictionExplanationPanel
+                          predictions={combined}
+                          guidance={row.guidance}
+                          title={`Forecast: ${classPredData.assignment?.subject || "Overall"}`}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <EmptyState
+                icon={BrainCircuit}
+                title="No Assigned Classes Found"
+                description="Class forecasts require an active teacher assignment."
+              />
+            )}
+          </SectionCard>
+
+          {studentsData.length > 0 && (
+            <div className="space-y-3">
+              <div className="flex items-center gap-3">
+                <label className="text-xs font-bold text-slate-700">Simulate Scenario For Student:</label>
+                <select
+                  value={simStudentId}
+                  onChange={(e) => setSimStudentId(e.target.value)}
+                  className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+                >
+                  {studentsData.map((row) => (
+                    <option key={row.student._id} value={row.student._id}>
+                      {row.student.name} ({row.student.studentId})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {simStudentId && <WhatIfSimulatorCard role="teacher" studentId={simStudentId} />}
+            </div>
+          )}
+        </div>
+      ) : activeTab === "students" ? (
         <SectionCard
           title="Assigned Student Analytics & Early Warnings"
           subtitle="Scoped strictly to your active class and subject assignments"
         >
           <div className="mb-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex flex-wrap gap-2">
-              {["all", "high", "moderate", "low", "insufficient_data"].map(
-                (lvl) => (
-                  <button
-                    key={lvl}
-                    type="button"
-                    onClick={() => setRiskFilter(lvl)}
-                    className={`rounded-xl px-3 py-1.5 text-xs font-semibold capitalize cursor-pointer ${
-                      riskFilter === lvl
-                        ? "bg-[#2160F5] text-white"
-                        : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                    }`}
-                  >
-                    {lvl === "insufficient_data" ? "No Data Yet" : lvl}
-                  </button>
-                )
-              )}
+              {["all", "high", "moderate", "low", "insufficient_data"].map((lvl) => (
+                <button
+                  key={lvl}
+                  type="button"
+                  onClick={() => setRiskFilter(lvl)}
+                  className={`rounded-xl px-3 py-1.5 text-xs font-semibold capitalize cursor-pointer ${
+                    riskFilter === lvl
+                      ? "bg-[#2160F5] text-white"
+                      : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                  }`}
+                >
+                  {lvl === "insufficient_data" ? "No Data Yet" : lvl}
+                </button>
+              ))}
             </div>
 
             <div className="flex flex-wrap gap-2">
@@ -565,9 +761,7 @@ function TeacherAIAnalytics() {
               >
                 <option value="all">All Assigned Subjects</option>
                 {assignedSubjects.map((subj) => (
-                  <option key={subj} value={subj}>
-                    {subj}
-                  </option>
+                  <option key={subj} value={subj}>{subj}</option>
                 ))}
               </select>
 
@@ -597,9 +791,7 @@ function TeacherAIAnalytics() {
                     <div>
                       <div className="flex items-start justify-between gap-2">
                         <div>
-                          <p className="text-sm font-bold text-slate-900">
-                            {st.name}
-                          </p>
+                          <p className="text-sm font-bold text-slate-900">{st.name}</p>
                           <p className="text-xs text-slate-500">
                             {st.studentId} · {st.course} Sec {st.section}
                           </p>
@@ -607,45 +799,33 @@ function TeacherAIAnalytics() {
                             Subjects: {row.assignedSubjects.join(", ")}
                           </p>
                         </div>
-                        <StatusBadge
-                          label={
-                            RISK_BADGE_MAP[risk.riskLevel] || risk.riskLevel
-                          }
-                        />
+                        <StatusBadge label={RISK_BADGE_MAP[risk.riskLevel] || risk.riskLevel} />
                       </div>
 
                       <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-3 text-center">
                         <div>
                           <p className="text-[11px] text-slate-500">Attendance</p>
                           <p className="mt-0.5 text-sm font-bold text-slate-900">
-                            {row.attendance.hasData
-                              ? `${row.attendance.percentage}%`
-                              : "N/A"}
+                            {row.attendance.hasData ? `${row.attendance.percentage}%` : "N/A"}
                           </p>
                         </div>
                         <div>
                           <p className="text-[11px] text-slate-500">Marks Avg</p>
                           <p className="mt-0.5 text-sm font-bold text-slate-900">
-                            {row.academics.hasData
-                              ? `${row.academics.averagePercentage}%`
-                              : "N/A"}
+                            {row.academics.hasData ? `${row.academics.averagePercentage}%` : "N/A"}
                           </p>
                         </div>
                         <div>
                           <p className="text-[11px] text-slate-500">Tasks Done</p>
                           <p className="mt-0.5 text-sm font-bold text-slate-900">
-                            {row.assignments.hasData
-                              ? `${row.assignments.completionRate}%`
-                              : "N/A"}
+                            {row.assignments.hasData ? `${row.assignments.completionRate}%` : "N/A"}
                           </p>
                         </div>
                       </div>
 
                       {risk.reasons?.length > 0 && (
                         <ul className="mt-3 list-disc space-y-1 rounded-xl bg-amber-50/70 p-3 pl-6 text-xs text-amber-900">
-                          {risk.reasons.map((r, i) => (
-                            <li key={i}>{r.description}</li>
-                          ))}
+                          {risk.reasons.map((r, i) => (<li key={i}>{r.description}</li>))}
                         </ul>
                       )}
                     </div>
@@ -683,30 +863,27 @@ function TeacherAIAnalytics() {
       ) : (
         <SectionCard
           title="Academic Intervention Plans"
-          subtitle="Track follow-up dates, notes, and student improvement status"
+          subtitle="Review ML suggestions, track follow-up dates, notes, and student improvement status"
         >
           {interventions.length > 0 ? (
             <div className="space-y-4">
               {interventions.map((item) => (
-                <div
-                  key={item._id}
-                  className="rounded-2xl border border-slate-200 bg-white p-5"
-                >
+                <div key={item._id} className="rounded-2xl border border-slate-200 bg-white p-5">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <h4 className="text-sm font-bold text-slate-900">
-                          {item.student?.firstName} {item.student?.lastName} (
-                          {item.studentId})
+                          {item.student?.firstName} {item.student?.lastName} ({item.studentId})
                         </h4>
                         <StatusBadge label={item.status} />
+                        {item.sourceType === "predictive_ml" && (
+                          <StatusBadge label={`ML: ${item.reviewStatus || "Suggested"}`} variant="primary" />
+                        )}
                       </div>
                       <p className="mt-1 text-xs font-medium text-[#2160F5]">
                         Subject: {item.subjectName}
                         {item.followUpDate
-                          ? ` · Follow-up: ${new Date(
-                              item.followUpDate
-                            ).toLocaleDateString()}`
+                          ? ` · Follow-up: ${new Date(item.followUpDate).toLocaleDateString()}`
                           : ""}
                       </p>
                       <p className="mt-2 text-xs text-slate-700">
@@ -719,14 +896,34 @@ function TeacherAIAnalytics() {
                       )}
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => openEditIntervention(item)}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#2160F5] px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
-                    >
-                      <Calendar className="h-3.5 w-3.5" />
-                      Update Progress
-                    </button>
+                    <div className="flex flex-wrap gap-2">
+                      {item.reviewStatus === "Suggested" && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleReviewIntervention(item._id, "Approved")}
+                            className="rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                          >
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleReviewIntervention(item._id, "Rejected")}
+                            className="rounded-xl border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-700 cursor-pointer"
+                          >
+                            Reject
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => openEditIntervention(item)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#2160F5] px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                      >
+                        <Calendar className="h-3.5 w-3.5" />
+                        Update / Modify
+                      </button>
+                    </div>
                   </div>
 
                   {item.progressUpdates?.length > 0 && (
@@ -737,13 +934,9 @@ function TeacherAIAnalytics() {
                       <div className="space-y-1">
                         {item.progressUpdates.slice(-3).map((pu, idx) => (
                           <p key={idx} className="text-xs text-slate-600">
-                            <span className="font-semibold text-slate-800">
-                              [{pu.statusAtUpdate}]
-                            </span>{" "}
+                            <span className="font-semibold text-slate-800">[{pu.statusAtUpdate}]</span>{" "}
                             {pu.note}{" "}
-                            <span className="text-slate-400">
-                              ({new Date(pu.updatedAt).toLocaleDateString()})
-                            </span>
+                            <span className="text-slate-400">({new Date(pu.updatedAt).toLocaleDateString()})</span>
                           </p>
                         ))}
                       </div>
@@ -756,7 +949,7 @@ function TeacherAIAnalytics() {
             <EmptyState
               icon={ClipboardCheck}
               title="No Interventions Created Yet"
-              description="Select any student from the Assigned Students tab and click Support Plan to begin tracking an intervention."
+              description="Select any student from Assigned Students or Predictive Forecasts to begin tracking an intervention."
             />
           )}
         </SectionCard>
@@ -798,16 +991,12 @@ function TeacherAIAnalytics() {
 
             <div className="space-y-5 p-6">
               {detailLoading ? (
-                <p className="text-sm text-slate-500">
-                  Loading full performance breakdown...
-                </p>
+                <p className="text-sm text-slate-500">Loading full performance breakdown...</p>
               ) : selectedStudentFull.analytics ? (
                 <>
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                     <div className="rounded-xl bg-slate-50 p-3 text-center">
-                      <p className="text-[11px] text-slate-500">
-                        Effective Attendance
-                      </p>
+                      <p className="text-[11px] text-slate-500">Effective Attendance</p>
                       <p className="mt-1 text-lg font-bold text-[#2160F5]">
                         {selectedStudentFull.analytics.attendance.hasData
                           ? `${selectedStudentFull.analytics.attendance.effectivePercentage}%`
@@ -831,16 +1020,20 @@ function TeacherAIAnalytics() {
                       </p>
                     </div>
                     <div className="rounded-xl bg-slate-50 p-3 text-center">
-                      <p className="text-[11px] text-slate-500">
-                        Approved Leaves
-                      </p>
+                      <p className="text-[11px] text-slate-500">Approved Leaves</p>
                       <p className="mt-1 text-lg font-bold text-slate-800">
                         {selectedStudentFull.analytics.leaves.approvedDays} day(s)
                       </p>
                     </div>
                   </div>
 
-                  {/* Subject Breakdown */}
+                  {selectedStudentPredView && (
+                    <PredictionExplanationPanel
+                      predictions={selectedStudentPredView.predictions}
+                      guidance={selectedStudentPredView.guidance}
+                    />
+                  )}
+
                   <div>
                     <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-500">
                       Subject-wise Breakdown
@@ -857,89 +1050,51 @@ function TeacherAIAnalytics() {
                           </tr>
                         </thead>
                         <tbody>
-                          {selectedStudentFull.analytics.subjectWisePerformance.map(
-                            (sp) => (
-                              <tr
-                                key={sp.subject}
-                                className="border-t border-slate-100"
-                              >
-                                <td className="p-2.5 font-semibold">
-                                  {sp.subject}
-                                </td>
-                                <td className="p-2.5">
-                                  {sp.attendancePercentage !== null
-                                    ? `${sp.attendancePercentage}%`
-                                    : "—"}
-                                </td>
-                                <td className="p-2.5">
-                                  {sp.averageMarksPercentage !== null
-                                    ? `${sp.averageMarksPercentage}%`
-                                    : "—"}
-                                </td>
-                                <td className="p-2.5">
-                                  {sp.assignmentsPending}
-                                </td>
-                                <td className="p-2.5 capitalize">
-                                  {sp.trend.replace(/_/g, " ")}
-                                </td>
-                              </tr>
-                            )
-                          )}
+                          {selectedStudentFull.analytics.subjectWisePerformance.map((sp) => (
+                            <tr key={sp.subject} className="border-t border-slate-100">
+                              <td className="p-2.5 font-semibold">{sp.subject}</td>
+                              <td className="p-2.5">{sp.attendancePercentage !== null ? `${sp.attendancePercentage}%` : "—"}</td>
+                              <td className="p-2.5">{sp.averageMarksPercentage !== null ? `${sp.averageMarksPercentage}%` : "—"}</td>
+                              <td className="p-2.5">{sp.assignmentsPending}</td>
+                              <td className="p-2.5 capitalize">{sp.trend.replace(/_/g, " ")}</td>
+                            </tr>
+                          ))}
                         </tbody>
                       </table>
                     </div>
                   </div>
 
-                  {/* AI Recommendations Button & Output */}
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-100 bg-blue-50/60 p-4">
                     <div>
-                      <p className="text-xs font-bold text-slate-900">
-                        AI Academic Support Recommendations
-                      </p>
-                      <p className="text-[11px] text-slate-600">
-                        Generated strictly from anonymized performance metrics
-                      </p>
+                      <p className="text-xs font-bold text-slate-900">AI Academic Support Recommendations</p>
+                      <p className="text-[11px] text-slate-600">Generated strictly from anonymized performance metrics</p>
                     </div>
                     <button
                       type="button"
                       disabled={aiLoading}
-                      onClick={() =>
-                        handleGenerateAI(selectedStudentFull.student._id)
-                      }
+                      onClick={() => handleGenerateAI(selectedStudentFull.student._id)}
                       className="inline-flex items-center gap-1.5 rounded-xl bg-[#2160F5] px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
-                      {aiLoading
-                        ? "Generating..."
-                        : "Generate AI Recommendations"}
+                      {aiLoading ? "Generating..." : "Generate AI Recommendations"}
                     </button>
                   </div>
 
                   {aiRecommendations && (
                     <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs">
                       <div className="flex items-center justify-between">
-                        <strong className="text-slate-900">
-                          Performance Summary
-                        </strong>
+                        <strong className="text-slate-900">Performance Summary</strong>
                         <span className="rounded-full bg-white px-2.5 py-0.5 text-[10px] font-semibold text-slate-600">
                           Source: {aiRecommendations.source}
                         </span>
                       </div>
-                      <p className="text-slate-700">
-                        {aiRecommendations.performanceSummary}
-                      </p>
+                      <p className="text-slate-700">{aiRecommendations.performanceSummary}</p>
 
                       {aiRecommendations.teacherInterventions?.length > 0 && (
                         <div>
-                          <strong className="text-slate-900">
-                            Recommended Teacher Interventions:
-                          </strong>
+                          <strong className="text-slate-900">Recommended Teacher Interventions:</strong>
                           <ul className="mt-1 list-disc space-y-1 pl-5 text-slate-700">
-                            {aiRecommendations.teacherInterventions.map(
-                              (t, idx) => (
-                                <li key={idx}>{t}</li>
-                              )
-                            )}
+                            {aiRecommendations.teacherInterventions.map((t, idx) => (<li key={idx}>{t}</li>))}
                           </ul>
                         </div>
                       )}
@@ -963,131 +1118,40 @@ function TeacherAIAnalytics() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900">
-                Create Academic Intervention Plan
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowInterventionModal(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
-              >
+              <h3 className="text-base font-bold text-slate-900">Create Academic Intervention Plan</h3>
+              <button type="button" onClick={() => setShowInterventionModal(false)} className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 cursor-pointer">
                 <X className="h-5 w-5" />
               </button>
             </div>
 
             <form onSubmit={handleCreateInterventionSubmit} className="space-y-3">
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">
-                  Student
-                </label>
-                <input
-                  type="text"
-                  value={interventionForm.studentLabel}
-                  readOnly
-                  className="w-full rounded-xl border border-slate-200 bg-slate-100 px-3 py-2 text-xs"
-                />
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Student</label>
+                <input type="text" value={interventionForm.studentLabel} readOnly className="w-full rounded-xl border border-slate-200 bg-slate-100 px-3 py-2 text-xs" />
               </div>
-
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">
-                  Subject
-                </label>
-                <input
-                  type="text"
-                  value={interventionForm.subjectName}
-                  onChange={(e) =>
-                    setInterventionForm({
-                      ...interventionForm,
-                      subjectName: e.target.value,
-                    })
-                  }
-                  placeholder="Subject name"
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
-                />
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Subject</label>
+                <input type="text" value={interventionForm.subjectName} onChange={(e) => setInterventionForm({ ...interventionForm, subjectName: e.target.value })} placeholder="Subject name" className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" />
               </div>
-
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">
-                  Identified Academic Concern *
-                </label>
-                <textarea
-                  rows={2}
-                  required
-                  value={interventionForm.identifiedConcern}
-                  onChange={(e) =>
-                    setInterventionForm({
-                      ...interventionForm,
-                      identifiedConcern: e.target.value,
-                    })
-                  }
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
-                />
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Identified Academic Concern *</label>
+                <textarea rows={2} required value={interventionForm.identifiedConcern} onChange={(e) => setInterventionForm({ ...interventionForm, identifiedConcern: e.target.value })} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" />
               </div>
-
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">
-                  Recommended Actions (one per line)
-                </label>
-                <textarea
-                  rows={3}
-                  value={interventionForm.recommendedActions}
-                  onChange={(e) =>
-                    setInterventionForm({
-                      ...interventionForm,
-                      recommendedActions: e.target.value,
-                    })
-                  }
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
-                />
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Recommended Actions (one per line)</label>
+                <textarea rows={3} value={interventionForm.recommendedActions} onChange={(e) => setInterventionForm({ ...interventionForm, recommendedActions: e.target.value })} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" />
               </div>
-
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">
-                  Teacher Notes
-                </label>
-                <textarea
-                  rows={2}
-                  value={interventionForm.teacherNotes}
-                  onChange={(e) =>
-                    setInterventionForm({
-                      ...interventionForm,
-                      teacherNotes: e.target.value,
-                    })
-                  }
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
-                />
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Teacher Notes</label>
+                <textarea rows={2} value={interventionForm.teacherNotes} onChange={(e) => setInterventionForm({ ...interventionForm, teacherNotes: e.target.value })} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" />
               </div>
-
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">
-                  Follow-Up Date
-                </label>
-                <input
-                  type="date"
-                  value={interventionForm.followUpDate}
-                  onChange={(e) =>
-                    setInterventionForm({
-                      ...interventionForm,
-                      followUpDate: e.target.value,
-                    })
-                  }
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
-                />
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Follow-Up Date</label>
+                <input type="date" value={interventionForm.followUpDate} onChange={(e) => setInterventionForm({ ...interventionForm, followUpDate: e.target.value })} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" />
               </div>
-
               <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowInterventionModal(false)}
-                  className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingIntervention}
-                  className="rounded-xl bg-[#2160F5] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
-                >
+                <button type="button" onClick={() => setShowInterventionModal(false)} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 cursor-pointer">Cancel</button>
+                <button type="submit" disabled={savingIntervention} className="rounded-xl bg-[#2160F5] px-4 py-2 text-xs font-semibold text-white cursor-pointer">
                   {savingIntervention ? "Saving..." : "Create Plan"}
                 </button>
               </div>
@@ -1107,103 +1171,37 @@ function TeacherAIAnalytics() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900">
-                Update Intervention Progress
-              </h3>
-              <button
-                type="button"
-                onClick={() => setEditingIntervention(null)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
-              >
+              <h3 className="text-base font-bold text-slate-900">Update Intervention Progress</h3>
+              <button type="button" onClick={() => setEditingIntervention(null)} className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 cursor-pointer">
                 <X className="h-5 w-5" />
               </button>
             </div>
 
             <form onSubmit={handleUpdateInterventionSubmit} className="space-y-3">
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">
-                  Intervention Status
-                </label>
-                <select
-                  value={updateForm.status}
-                  onChange={(e) =>
-                    setUpdateForm({ ...updateForm, status: e.target.value })
-                  }
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
-                >
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Intervention Status</label>
+                <select value={updateForm.status} onChange={(e) => setUpdateForm({ ...updateForm, status: e.target.value })} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs">
                   <option value="Open">Open</option>
                   <option value="In Progress">In Progress</option>
                   <option value="Improved">Improved</option>
                   <option value="Resolved">Resolved</option>
                 </select>
               </div>
-
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">
-                  Progress Update Note *
-                </label>
-                <textarea
-                  rows={2}
-                  required
-                  value={updateForm.progressNote}
-                  onChange={(e) =>
-                    setUpdateForm({
-                      ...updateForm,
-                      progressNote: e.target.value,
-                    })
-                  }
-                  placeholder="Describe student improvement or next check-in action..."
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
-                />
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Progress Update Note *</label>
+                <textarea rows={2} required value={updateForm.progressNote} onChange={(e) => setUpdateForm({ ...updateForm, progressNote: e.target.value })} placeholder="Describe student improvement or next check-in action..." className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" />
               </div>
-
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">
-                  Teacher Notes
-                </label>
-                <textarea
-                  rows={2}
-                  value={updateForm.teacherNotes}
-                  onChange={(e) =>
-                    setUpdateForm({
-                      ...updateForm,
-                      teacherNotes: e.target.value,
-                    })
-                  }
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
-                />
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Teacher Notes</label>
+                <textarea rows={2} value={updateForm.teacherNotes} onChange={(e) => setUpdateForm({ ...updateForm, teacherNotes: e.target.value })} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" />
               </div>
-
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">
-                  Next Follow-Up Date
-                </label>
-                <input
-                  type="date"
-                  value={updateForm.followUpDate}
-                  onChange={(e) =>
-                    setUpdateForm({
-                      ...updateForm,
-                      followUpDate: e.target.value,
-                    })
-                  }
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
-                />
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Next Follow-Up Date</label>
+                <input type="date" value={updateForm.followUpDate} onChange={(e) => setUpdateForm({ ...updateForm, followUpDate: e.target.value })} className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" />
               </div>
-
               <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setEditingIntervention(null)}
-                  className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingIntervention}
-                  className="rounded-xl bg-[#2160F5] px-4 py-2 text-xs font-semibold text-white cursor-pointer"
-                >
+                <button type="button" onClick={() => setEditingIntervention(null)} className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 cursor-pointer">Cancel</button>
+                <button type="submit" disabled={savingIntervention} className="rounded-xl bg-[#2160F5] px-4 py-2 text-xs font-semibold text-white cursor-pointer">
                   {savingIntervention ? "Updating..." : "Save Update"}
                 </button>
               </div>

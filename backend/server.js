@@ -236,6 +236,8 @@ app.use(
   require("./routes/analyticsRoutes")
 );
 
+app.use("/api/predictive", require("./routes/predictiveRoutes"));
+
 app.use(
   "/api/interventions",
   require("./routes/interventionRoutes")

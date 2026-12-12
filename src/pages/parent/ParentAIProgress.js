@@ -38,7 +38,9 @@ import {
   ErrorState,
   LoadingState,
 } from "../../components/ui/StateViews";
+import PredictionExplanationPanel from "../../components/predictive/PredictionExplanationPanel";
 import analyticsService from "../../services/analyticsService";
+import predictiveService from "../../services/predictiveService";
 
 const SUPPORTIVE_LABELS = {
   low: "On Track",
@@ -58,6 +60,7 @@ function ParentAIProgress() {
   const [recommendations, setRecommendations] = useState(null);
   const [interventions, setInterventions] = useState([]);
   const [warnings, setWarnings] = useState([]);
+  const [predView, setPredView] = useState(null);
 
   const [loading, setLoading] = useState(true);
   const [aiLoading, setAiLoading] = useState(false);
@@ -92,12 +95,25 @@ function ParentAIProgress() {
 
       setAnalytics(childRes.analytics);
       setRiskAssessment(childRes.riskAssessment);
-      setInterventions(interventionsRes.interventions || []);
+
+      // Only show teacher-reviewed interventions to parents
+      const reviewed = (interventionsRes.interventions || []).filter(
+        (iv) => !["Suggested", "Rejected"].includes(iv.reviewStatus)
+      );
+      setInterventions(reviewed);
 
       const relevantWarnings = (notifRes.notifications || []).filter((n) =>
         ["early_warning", "intervention", "attendance"].includes(n.type)
       );
       setWarnings(relevantWarnings.slice(0, 5));
+
+      const verifiedChildId = childRes?.analytics?.studentInfo?._id;
+      if (verifiedChildId) {
+        const predRes = await predictiveService
+          .getStudentPredictions("parent", verifiedChildId, false)
+          .catch(() => null);
+        setPredView(predRes);
+      }
     } catch (err) {
       setError(
         err.response?.data?.message ||
@@ -216,14 +232,14 @@ function ParentAIProgress() {
         <div>
           <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#2160F5]">
             <Sparkles className="h-3 w-3" />
-            Verified Child Insights
+            Verified Child Insights & Forecast
           </span>
           <h2 className="mt-2 text-xl font-bold text-slate-900">
             Performance Insights for {childName}
           </h2>
           <p className="mt-0.5 text-xs text-slate-500">
-            Live attendance, subject progress, early warnings, and teacher
-            support updates
+            Live attendance, subject progress, predictive academic forecast, and
+            teacher-reviewed support plans
           </p>
         </div>
 
@@ -320,9 +336,7 @@ function ParentAIProgress() {
           icon={TrendingUp}
           label="Academic Average"
           value={acad.hasData ? `${acad.averagePercentage}%` : "No Marks Yet"}
-          subtext={
-            acad.hasData ? `Trend: ${acad.improvementTrend}` : "No evaluations yet"
-          }
+          subtext={acad.hasData ? `Trend: ${acad.improvementTrend}` : "No evaluations yet"}
           accent="emerald"
         />
         <StatCard
@@ -339,9 +353,7 @@ function ParentAIProgress() {
         <StatCard
           icon={AlertTriangle}
           label="Support Status"
-          value={
-            SUPPORTIVE_LABELS[riskAssessment?.riskLevel || "insufficient_data"]
-          }
+          value={SUPPORTIVE_LABELS[riskAssessment?.riskLevel || "insufficient_data"]}
           subtext="Supportive guidance"
           accent={
             riskAssessment?.riskLevel === "high"
@@ -352,6 +364,15 @@ function ParentAIProgress() {
           }
         />
       </div>
+
+      {/* Phase 6: Verified Child Predictive Forecast */}
+      {predView && (
+        <PredictionExplanationPanel
+          predictions={predView.predictions}
+          guidance={predView.guidance}
+          title={`Academic Forecast for ${childName}`}
+        />
+      )}
 
       {/* Charts */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -371,18 +392,8 @@ function ParentAIProgress() {
                   <YAxis domain={[0, 100]} fontSize={12} />
                   <Tooltip />
                   <Legend />
-                  <Bar
-                    dataKey="attendance"
-                    name="Attendance (%)"
-                    fill="#2160F5"
-                    radius={[4, 4, 0, 0]}
-                  />
-                  <Bar
-                    dataKey="marks"
-                    name="Marks Avg (%)"
-                    fill="#10b981"
-                    radius={[4, 4, 0, 0]}
-                  />
+                  <Bar dataKey="attendance" name="Attendance (%)" fill="#2160F5" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="marks" name="Marks Avg (%)" fill="#10b981" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -405,21 +416,8 @@ function ParentAIProgress() {
                   <YAxis domain={[0, 100]} fontSize={12} />
                   <Tooltip />
                   <Legend />
-                  <Line
-                    type="monotone"
-                    dataKey="attendance"
-                    name="Attendance (%)"
-                    stroke="#2160F5"
-                    strokeWidth={2}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="performance"
-                    name="Academic Avg (%)"
-                    stroke="#10b981"
-                    strokeWidth={2}
-                    connectNulls
-                  />
+                  <Line type="monotone" dataKey="attendance" name="Attendance (%)" stroke="#2160F5" strokeWidth={2} />
+                  <Line type="monotone" dataKey="performance" name="Academic Avg (%)" stroke="#10b981" strokeWidth={2} connectNulls />
                 </LineChart>
               </ResponsiveContainer>
             </div>
@@ -435,36 +433,25 @@ function ParentAIProgress() {
 
       {/* AI Parent-Friendly Summary */}
       {recommendations ? (
-        <SectionCard
-          title="AI Parent Summary & Recommended Home Support"
-          subtitle={`Generated via ${recommendations.source}`}
-        >
+        <SectionCard title="AI Parent Summary & Recommended Home Support" subtitle={`Generated via ${recommendations.source}`}>
           <div className="space-y-4">
             <p className="rounded-xl bg-blue-50/70 p-4 text-xs leading-relaxed text-slate-700">
               {recommendations.parentSummary}
             </p>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div className="rounded-xl border border-slate-200 p-4">
-                <h4 className="mb-2 text-xs font-bold text-slate-900">
-                  Weekly Goals
-                </h4>
+                <h4 className="mb-2 text-xs font-bold text-slate-900">Weekly Goals</h4>
                 <ul className="list-disc space-y-1 pl-4 text-xs text-slate-700">
-                  {(recommendations.weeklyGoals || []).map((g, i) => (
-                    <li key={i}>{g}</li>
-                  ))}
+                  {(recommendations.weeklyGoals || []).map((g, i) => (<li key={i}>{g}</li>))}
                 </ul>
               </div>
               <div className="rounded-xl border border-slate-200 p-4">
-                <h4 className="mb-2 text-xs font-bold text-slate-900">
-                  Assignment & Attendance Support Tips
-                </h4>
+                <h4 className="mb-2 text-xs font-bold text-slate-900">Assignment & Attendance Support Tips</h4>
                 <ul className="list-disc space-y-1 pl-4 text-xs text-slate-700">
                   {[
                     ...(recommendations.attendanceSuggestions || []),
                     ...(recommendations.assignmentStrategies || []),
-                  ].map((tip, i) => (
-                    <li key={i}>{tip}</li>
-                  ))}
+                  ].map((tip, i) => (<li key={i}>{tip}</li>))}
                 </ul>
               </div>
             </div>
@@ -509,27 +496,24 @@ function ParentAIProgress() {
         </SectionCard>
       )}
 
-      {/* Active Teacher Interventions */}
+      {/* Teacher-Reviewed Active Interventions */}
       {interventions.length > 0 && (
-        <SectionCard title="Active Academic Support Plans">
+        <SectionCard title="Teacher-Reviewed Academic Support Plans">
           <div className="space-y-3">
             {interventions.map((iv) => (
-              <div
-                key={iv._id}
-                className="rounded-xl border border-slate-200 bg-slate-50/70 p-4"
-              >
+              <div key={iv._id} className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
                 <div className="flex items-center justify-between gap-2">
                   <strong className="text-xs text-slate-900">
-                    {iv.subjectName} —{" "}
-                    {iv.teacher
-                      ? `${iv.teacher.firstName} ${iv.teacher.lastName}`
-                      : "Faculty"}
+                    {iv.subjectName} — {iv.teacher ? `${iv.teacher.firstName} ${iv.teacher.lastName}` : "Faculty"}
                   </strong>
                   <StatusBadge label={iv.status} />
                 </div>
-                <p className="mt-1.5 text-xs text-slate-700">
-                  {iv.identifiedConcern}
-                </p>
+                <p className="mt-1.5 text-xs text-slate-700">{iv.identifiedConcern}</p>
+                {iv.recommendedActions?.length > 0 && (
+                  <ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-slate-600">
+                    {iv.recommendedActions.map((act, idx) => (<li key={idx}>{act}</li>))}
+                  </ul>
+                )}
               </div>
             ))}
           </div>
@@ -547,9 +531,7 @@ function ParentAIProgress() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900">
-                Request Meeting with Teacher
-              </h3>
+              <h3 className="text-base font-bold text-slate-900">Request Meeting with Teacher</h3>
               <button
                 type="button"
                 onClick={() => setShowMeetingModal(false)}
@@ -561,78 +543,47 @@ function ParentAIProgress() {
 
             <form onSubmit={handleRequestMeetingSubmit} className="space-y-3">
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">
-                  Preferred Date *
-                </label>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Preferred Date *</label>
                 <input
                   type="date"
                   required
                   value={meetingForm.meetingDate}
-                  onChange={(e) =>
-                    setMeetingForm({
-                      ...meetingForm,
-                      meetingDate: e.target.value,
-                    })
-                  }
+                  onChange={(e) => setMeetingForm({ ...meetingForm, meetingDate: e.target.value })}
                   className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
                 />
               </div>
-
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">
-                  Preferred Time
-                </label>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Preferred Time</label>
                 <input
                   type="time"
                   value={meetingForm.meetingTime}
-                  onChange={(e) =>
-                    setMeetingForm({
-                      ...meetingForm,
-                      meetingTime: e.target.value,
-                    })
-                  }
+                  onChange={(e) => setMeetingForm({ ...meetingForm, meetingTime: e.target.value })}
                   className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
                 />
               </div>
-
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">
-                  Meeting Purpose
-                </label>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Meeting Purpose</label>
                 <select
                   value={meetingForm.purpose}
-                  onChange={(e) =>
-                    setMeetingForm({ ...meetingForm, purpose: e.target.value })
-                  }
+                  onChange={(e) => setMeetingForm({ ...meetingForm, purpose: e.target.value })}
                   className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
                 >
                   <option value="academic_progress">Academic Progress</option>
-                  <option value="parent_communication">
-                    Parent-Teacher Check-in
-                  </option>
+                  <option value="parent_communication">Parent-Teacher Check-in</option>
                   <option value="career_guidance">Academic Guidance</option>
                   <option value="other">Other</option>
                 </select>
               </div>
-
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">
-                  Notes for Teacher
-                </label>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">Notes for Teacher</label>
                 <textarea
                   rows={3}
                   value={meetingForm.additionalNotes}
-                  onChange={(e) =>
-                    setMeetingForm({
-                      ...meetingForm,
-                      additionalNotes: e.target.value,
-                    })
-                  }
+                  onChange={(e) => setMeetingForm({ ...meetingForm, additionalNotes: e.target.value })}
                   placeholder="Share topics you would like to discuss..."
                   className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"
                 />
               </div>
-
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"

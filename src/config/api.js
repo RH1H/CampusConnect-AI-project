@@ -32,10 +32,10 @@ const API = {
     import.meta.env.VITE_ADMIN_TEACHER_ASSIGNMENTS_API_URL ||
     `${API_BASE_URL}/admin/teacher-assignments`,
 
-  superAdmin:
-    import.meta.env.VITE_SUPER_ADMIN_API_URL ||
-    `${API_BASE_URL}/admin/super-admin`,
-
+// Phase 6: Predictive Academic Intelligence APIs
+  predictive:
+    import.meta.env.VITE_PREDICTIVE_API_URL ||
+    `${API_BASE_URL}/predictive`,
   // Parent APIs
   parentAuth:
     import.meta.env.VITE_PARENT_AUTH_API_URL ||
